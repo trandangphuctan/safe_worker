@@ -1,0 +1,62 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# C extensions
+*.so
+
+# Distribution / packaging
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Virtual Environments
+venv/
+.venv/
+ENV/
+env/
+
+# Environment Variables
+.env
+.env.local
+
+# IDE / Editor settings
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Database
+*.sqlite
+*.sqlite3
+
+# Storage (keep folders via .gitkeep)
+storage/workers/*
+!storage/workers/.gitkeep
+storage/attendance/*
+!storage/attendance/.gitkeep
+
+# Model weights / checkpoints (keep folders via .gitkeep)
+models/yolo/*
+!models/yolo/.gitkeep
+models/minifasnet/*
+!models/minifasnet/.gitkeep
+models/arcface/*
+!models/arcface/.gitkeep
+
+# Logs
+*.log
