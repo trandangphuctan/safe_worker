@@ -68,61 +68,96 @@ safe-worker/
 
 ## 2. Hướng dẫn cài đặt và khởi chạy
 
-### Bước 1: Tạo Virtual Environment
-```bash
-# Trên Windows
-python -m venv venv
-venv\Scripts\activate
+### Bước 1: Tạo và kích hoạt môi trường ảo (Virtual Environment)
 
-# Trên Linux / macOS
-python3 -m venv venv
-source venv/bin/activate
-```
+> [!TIP]
+> Trên Windows, bạn có thể dùng lệnh `python` hoặc `py` (Python Launcher) tùy theo cấu hình máy.
+
+- **Trên Windows (PowerShell / CMD)**:
+  ```powershell
+  # Tạo venv (dùng python hoặc py)
+  python -m venv venv
+  # HOẶC nếu máy chưa nhận lệnh python:
+  py -m venv venv
+
+  # Kích hoạt venv trên PowerShell:
+  .\venv\Scripts\Activate.ps1
+  # (Nếu dùng CMD: venv\Scripts\activate.bat)
+  ```
+  *(Lưu ý: Nếu PowerShell báo lỗi `running scripts is disabled`, hãy chạy lệnh: `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` rồi kích hoạt lại).*
+
+- **Trên Linux / macOS**:
+  ```bash
+  python3 -m venv venv
+  source venv/bin/activate
+  ```
+
+---
 
 ### Bước 2: Cài đặt dependencies
+Sau khi đã kích hoạt `(venv)`:
 ```bash
 pip install -r requirements.txt
 ```
 
+---
+
 ### Bước 3: Cấu hình biến môi trường
 Sao chép `.env.example` thành `.env`:
-```bash
-# Trên Windows CMD / PowerShell
+```powershell
+# Trên Windows (PowerShell / CMD)
 copy .env.example .env
 
-# Trên Linux / macOS / Git Bash
+# Trên Linux / macOS
 cp .env.example .env
 ```
 
+---
+
 ### Bước 4: Cấu hình MySQL & Khởi tạo Database
-1. Mở file `.env` và cập nhật thông tin kết nối MySQL của bạn (XAMPP / Laragon / MySQL Service):
+1. Mở file `.env` và kiểm tra thông tin kết nối MySQL:
    ```env
    DB_HOST=127.0.0.1
    DB_PORT=3306
    DB_USER=root
    DB_PASSWORD=
-   DB_NAME=safe_worker_db
+   DB_NAME=safe_worker
    ```
-2. Thực thi script khởi tạo database trong thư mục `database/init.sql`:
-   - Dùng MySQL CLI:
-     ```bash
-     mysql -u root -p < database/init.sql
+2. Thực thi script khởi tạo database:
+   - **Cách 1 (Khuyên dùng - Tiện nhất)**: Chạy script Python tự động:
+     ```powershell
+     # Khi đã kích hoạt venv:
+     python database/init_db.py
+
+     # Hoặc nếu chưa kích hoạt venv:
+     py database/init_db.py
      ```
-   - Hoặc import file `database/init.sql` qua phpMyAdmin / MySQL Workbench / DBeaver / Navicat.
+   - **Cách 2**: Dùng MySQL CLI (nếu đã cấu hình PATH):
+     ```powershell
+     # Trên PowerShell
+     Get-Content database/init.sql | mysql -u root -p
+     ```
+   - **Cách 3**: Import file `database/init.sql` qua phpMyAdmin / MySQL Workbench / DBeaver / Navicat.
+
+---
 
 ### Bước 5: Khởi chạy Backend (FastAPI)
-```bash
+Trong terminal đã kích hoạt `(venv)`:
+```powershell
 uvicorn backend.app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 - API Health check: [http://127.0.0.1:8000/health](http://127.0.0.1:8000/health)
 - API Swagger UI: [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)
 
+---
+
 ### Bước 6: Khởi chạy Frontend (Streamlit)
-Mở một terminal mới (đã kích hoạt venv):
-```bash
+Mở một terminal mới, kích hoạt `venv` và chạy:
+```powershell
+.\venv\Scripts\Activate.ps1
 streamlit run frontend/Home.py
 ```
-- Giao diện Streamlit sẽ mở tại: [http://localhost:8501](http://localhost:8501)
+- Giao diện Streamlit: [http://localhost:8501](http://localhost:8501)
 
 ---
 

@@ -1,11 +1,11 @@
 -- Safe Worker Database Initialization Script
 -- Charset: utf8mb4, Collation: utf8mb4_unicode_ci
 
-CREATE DATABASE IF NOT EXISTS `safe_worker_db`
+CREATE DATABASE IF NOT EXISTS `safe_worker`
     CHARACTER SET utf8mb4
     COLLATE utf8mb4_unicode_ci;
 
-USE `safe_worker_db`;
+USE `safe_worker`;
 
 -- 1. Table: admins
 CREATE TABLE IF NOT EXISTS `admins` (
