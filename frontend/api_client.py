@@ -1,6 +1,6 @@
 import os
 import requests
-from typing import Optional, Dict, Any, Tuple
+from typing import Optional, Dict, Any, Tuple, List
 
 API_BASE_URL = os.getenv("API_BASE_URL", "http://127.0.0.1:8000/api")
 BACKEND_HEALTH_URL = os.getenv("BACKEND_HEALTH_URL", "http://127.0.0.1:8000/health")
@@ -55,3 +55,97 @@ def get_current_admin_info(token: str) -> Tuple[bool, Optional[Dict[str, Any]], 
         return False, None, f"Lỗi xác thực: {response.status_code}"
     except requests.exceptions.RequestException:
         return False, None, "Mất kết nối tới Backend."
+
+
+# ==========================================
+# Worker API Functions
+# ==========================================
+
+def register_worker(worker_data: Dict[str, Any]) -> Tuple[bool, Optional[Dict[str, Any]], str]:
+    """Gửi yêu cầu đăng ký công nhân mới."""
+    url = f"{API_BASE_URL}/workers"
+    try:
+        response = requests.post(url, json=worker_data, timeout=15)
+        data = response.json()
+        if response.status_code == 200:
+            return True, data, data.get("message", "Đăng ký công nhân thành công")
+        else:
+            detail = data.get("detail", f"Lỗi đăng ký: {response.status_code}")
+            return False, None, detail
+    except requests.exceptions.RequestException:
+        return False, None, "Không thể kết nối đến Backend để đăng ký công nhân."
+
+
+def get_workers_list(skip: int = 0, limit: int = 100) -> Tuple[bool, Optional[Dict[str, Any]], str]:
+    """Lấy danh sách công nhân."""
+    url = f"{API_BASE_URL}/workers?skip={skip}&limit={limit}"
+    try:
+        response = requests.get(url, timeout=10)
+        if response.status_code == 200:
+            data = response.json()
+            return True, data, "OK"
+        return False, None, f"Lỗi lấy danh sách: {response.status_code}"
+    except requests.exceptions.RequestException:
+        return False, None, "Không thể kết nối đến Backend."
+
+
+def get_worker_detail(worker_id: int) -> Tuple[bool, Optional[Dict[str, Any]], str]:
+    """Lấy thông tin chi tiết công nhân."""
+    url = f"{API_BASE_URL}/workers/{worker_id}"
+    try:
+        response = requests.get(url, timeout=5)
+        if response.status_code == 200:
+            return True, response.json(), "OK"
+        elif response.status_code == 404:
+            return False, None, "Không tìm thấy công nhân."
+        return False, None, f"Lỗi: {response.status_code}"
+    except requests.exceptions.RequestException:
+        return False, None, "Không thể kết nối đến Backend."
+
+
+def update_worker(worker_id: int, update_data: Dict[str, Any]) -> Tuple[bool, Optional[Dict[str, Any]], str]:
+    """Cập nhật thông tin công nhân."""
+    url = f"{API_BASE_URL}/workers/{worker_id}"
+    try:
+        response = requests.put(url, json=update_data, timeout=15)
+        data = response.json()
+        if response.status_code == 200:
+            return True, data, data.get("message", "Cập nhật thành công")
+        else:
+            detail = data.get("detail", f"Lỗi cập nhật: {response.status_code}")
+            return False, None, detail
+    except requests.exceptions.RequestException:
+        return False, None, "Không thể kết nối đến Backend."
+
+
+def delete_worker(worker_id: int) -> Tuple[bool, Optional[Dict[str, Any]], str]:
+    """Xóa công nhân."""
+    url = f"{API_BASE_URL}/workers/{worker_id}"
+    try:
+        response = requests.delete(url, timeout=5)
+        data = response.json()
+        if response.status_code == 200:
+            return True, data, data.get("message", "Đã xóa công nhân")
+        elif response.status_code == 404:
+            return False, None, "Không tìm thấy công nhân."
+        else:
+            detail = data.get("detail", f"Lỗi xóa: {response.status_code}")
+            return False, None, detail
+    except requests.exceptions.RequestException:
+        return False, None, "Không thể kết nối đến Backend."
+
+
+def check_worker_code_exists(worker_code: str) -> Tuple[bool, bool]:
+    """
+    Kiểm tra mã công nhân đã tồn tại chưa.
+    Returns: (success, exists)
+    """
+    url = f"{API_BASE_URL}/workers/check-code/{worker_code}"
+    try:
+        response = requests.get(url, timeout=5)
+        if response.status_code == 200:
+            data = response.json()
+            return True, data.get("exists", False)
+        return False, False
+    except requests.exceptions.RequestException:
+        return False, False

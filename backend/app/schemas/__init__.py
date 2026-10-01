@@ -5,6 +5,13 @@ from backend.app.schemas.admin import (
     AdminLoginRequest,
     LoginResponse,
 )
+from backend.app.schemas.worker import (
+    WorkerCreateRequest,
+    WorkerUpdateRequest,
+    WorkerResponse,
+    WorkerCreateResponse,
+    WorkerListResponse,
+)
 
 __all__ = [
     "AdminBase",
@@ -12,4 +19,9 @@ __all__ = [
     "AdminResponse",
     "AdminLoginRequest",
     "LoginResponse",
+    "WorkerCreateRequest",
+    "WorkerUpdateRequest",
+    "WorkerResponse",
+    "WorkerCreateResponse",
+    "WorkerListResponse",
 ]

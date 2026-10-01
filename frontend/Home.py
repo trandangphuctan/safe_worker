@@ -142,14 +142,30 @@ with col_right:
     att_dir = Path(PROJECT_ROOT) / "storage" / "attendance"
     if att_dir.exists():
         import os
-        files = sorted(att_dir.glob("*.jpg"), key=os.path.getmtime, reverse=True)[:3]
-        if files:
-            img_cols = st.columns(len(files))
-            for i, f in enumerate(files):
+        from PIL import Image as _PILImage
+        all_files = sorted(att_dir.glob("*.jpg"), key=os.path.getmtime, reverse=True)
+        # Chỉ lấy các file ảnh hợp lệ (bỏ qua file corrupt)
+        valid_files = []
+        for _f in all_files:
+            try:
+                with _PILImage.open(str(_f)) as _img:
+                    _img.verify()
+                valid_files.append(_f)
+                if len(valid_files) == 3:
+                    break
+            except Exception:
+                continue  # bỏ qua file không hợp lệ
+
+        if valid_files:
+            img_cols = st.columns(len(valid_files))
+            for i, f in enumerate(valid_files):
                 with img_cols[i]:
                     tag = "🟢 Vào ca" if "check_in" in f.name else "🔴 Ra ca"
                     st.caption(tag)
-                    st.image(str(f), use_container_width=True)
+                    try:
+                        st.image(str(f), use_container_width=True)
+                    except Exception:
+                        st.caption("⚠️ Không thể hiển thị ảnh.")
         else:
             st.caption("Chưa có ảnh chụp chấm công nào trong bộ lưu trữ.")
 
