@@ -1,6 +1,5 @@
 import sys
 from pathlib import Path
-from datetime import datetime
 
 # Đảm bảo đường dẫn gốc của project và thư mục frontend luôn có trong sys.path
 BASE_DIR = Path(__file__).resolve().parent
@@ -14,9 +13,11 @@ import streamlit as st
 try:
     from frontend.api_client import check_backend_health
     from frontend.webcam_component import render_webcam_component
+    from frontend.kiosk_header import render_kiosk_header
 except ModuleNotFoundError:
     from api_client import check_backend_health
     from webcam_component import render_webcam_component
+    from kiosk_header import render_kiosk_header
 
 st.set_page_config(
     page_title="Safe Worker - Trạm Chấm Công & Giám Sát PPE",
@@ -34,35 +35,6 @@ st.markdown("""
         display: none !important;
     }
     
-    .kiosk-header {
-        background: linear-gradient(135deg, #0f172a 0%, #1e293b 50%, #0369a1 100%);
-        padding: 30px 40px;
-        border-radius: 16px;
-        color: white;
-        margin-bottom: 25px;
-    }
-    .kiosk-title {
-        font-size: 32px;
-        font-weight: 800;
-        margin-bottom: 8px;
-    }
-    .kiosk-sub {
-        font-size: 16px;
-        color: #93c5fd;
-    }
-    .camera-box {
-        background-color: #0f172a;
-        border: 2px dashed #334155;
-        border-radius: 16px;
-        padding: 40px;
-        text-align: center;
-        color: #94a3b8;
-        min-height: 420px;
-        display: flex;
-        flex-direction: column;
-        justify-content: center;
-        align-items: center;
-    }
     .instruction-card {
         background-color: #1e293b;
         border: 1px solid #334155;
@@ -73,21 +45,8 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
-# Kiosk Header
-now_str = datetime.now().strftime("%d/%m/%Y • %H:%M")
-st.markdown(f"""
-<div class="kiosk-header">
-    <div style="display: flex; justify-content: space-between; align-items: center;">
-        <div>
-            <div class="kiosk-title">🛡️ Safe Worker - Trạm Chấm Công & Giám Sát PPE</div>
-            <div class="kiosk-sub">Hệ thống điểm danh tự động nhận diện khuôn mặt và kiểm tra bảo hộ lao động bằng AI</div>
-        </div>
-        <div style="text-align: right; font-size: 18px; font-weight: 600; color: #f8fafc;">
-            🕒 {now_str}
-        </div>
-    </div>
-</div>
-""", unsafe_allow_html=True)
+# The header owns a browser-side clock; no per-second Streamlit reruns.
+render_kiosk_header()
 
 # Trạng thái kết nối máy chủ
 backend_ok, health_msg = check_backend_health()
@@ -100,7 +59,6 @@ with col_left:
     st.subheader("📷 Trạm Quét Webcam Điểm Danh")
     st.caption("Bật camera để nhận diện công nhân. Chọn **Vào ca** hoặc **Ra ca** để ghi nhận lượt chấm công.")
     
-    # Hiển thị trực tiếp thành phần Webcam có 3 nút: Vào ca, Ra ca, Tắt
     render_webcam_component()
 
 with col_right:

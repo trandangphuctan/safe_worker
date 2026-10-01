@@ -1,9 +1,8 @@
-import streamlit as st
-import streamlit.components.v1 as components
+from frontend.ui_frame import render_ui_frame
 
 def render_webcam_component(
     backend_url: str = "http://127.0.0.1:8000/api/attendance/capture",
-    ppe_detect_url: str = "http://127.0.0.1:8000/api/ppe/detect"
+    ppe_detect_url: str = "http://127.0.0.1:8000/api/ppe/detect",
 ):
     """
     Render HTML5/WebRTC Webcam component with:
@@ -38,10 +37,10 @@ def render_webcam_component(
             .camera-container {{
                 position: relative;
                 width: 100%;
-                max-width: 580px;
-                height: 380px;
+                max-width: 640px;
+                aspect-ratio: 4 / 3;
                 background-color: #090d16;
-                border: 2px solid #334155;
+                border: 2px solid #0284c7;
                 border-radius: 16px;
                 overflow: hidden;
                 box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.5);
@@ -214,7 +213,7 @@ def render_webcam_component(
                 display: flex;
                 gap: 12px;
                 width: 100%;
-                max-width: 580px;
+                max-width: 640px;
                 justify-content: center;
             }}
             .btn {{
@@ -267,7 +266,7 @@ def render_webcam_component(
             .result-card {{
                 margin-top: 14px;
                 width: 100%;
-                max-width: 580px;
+                max-width: 640px;
                 background-color: #1e293b;
                 border: 1px solid #334155;
                 border-radius: 12px;
@@ -328,7 +327,7 @@ def render_webcam_component(
             <div id="offScreen" class="off-screen">
                 <div class="icon">📷</div>
                 <div class="msg">Webcam đang ở trạng thái TẮT</div>
-                <div style="font-size: 13px; color: #64748b; margin-top: 4px;">Nhấn nút "Bật Webcam" bên dưới để kích hoạt</div>
+                <div style="font-size: 13px; color: #64748b; margin-top: 4px;">Nhấn nút "Bật Webcam" bên dưới để kích hoạt.</div>
             </div>
 
             <!-- Video trực tiếp -->
@@ -382,7 +381,7 @@ def render_webcam_component(
                 <span>🔴</span> Ra ca
             </button>
             <button id="btnStop" class="btn btn-stop" style="display: none;" onclick="stopCamera()">
-                <span>⏹️</span> Tắt
+                <span>⏹️</span> Tắt Webcam
             </button>
         </div>
 
@@ -696,4 +695,4 @@ def render_webcam_component(
     </html>
     """
 
-    components.html(html_code, height=600, scrolling=False)
+    render_ui_frame(html_code, fallback_height=690)

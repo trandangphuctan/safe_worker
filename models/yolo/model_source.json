@@ -1,0 +1,17 @@
+{
+  "repository": "princeprajapati01/YOLO-Safety-and-OCR-Pipelines",
+  "revision": "2342bd8b9bd034490399851d53f40e750658ded5",
+  "url": "https://raw.githubusercontent.com/princeprajapati01/YOLO-Safety-and-OCR-Pipelines/2342bd8b9bd034490399851d53f40e750658ded5/ppe_safety_detection/best.pt",
+  "bytes": 87653114,
+  "git_blob_sha1": "ef2c07ee02a12f8cabca48e5960bb5173c0c0b53",
+  "sha256": "29cfa537b9bb9853fa0834e6640c55c233928a8a601e7c8418a3603cd84fd395",
+  "publisher_usage_note": "Research and demonstration purposes; no explicit license identifier in README",
+  "classes": {
+    "0": "helmet",
+    "1": "no-helmet",
+    "2": "no-vest",
+    "3": "person",
+    "4": "vest"
+  },
+  "verification": "Exactly 5 output classes confirmed; class mapping and CPU inference on blank 640x480 frame passed. Real PPE accuracy not evaluated."
+}

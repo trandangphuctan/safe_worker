@@ -1,5 +1,23 @@
 # Safe Worker
 
+### Webcam và kiểm thử giao diện
+
+Home sử dụng webcam thật qua trình duyệt. Không cần cấu hình chế độ camera. Bấm **Bật Webcam** và cấp quyền truy cập camera; bấm **Tắt Webcam** để dừng. Máy không có webcam vẫn mở được Home, nhưng không thể hiển thị video khi bật camera.
+
+Đồng hồ header hiển thị `DD/MM/YYYY • HH:mm:ss` theo `Asia/Ho_Chi_Minh`, cập nhật bằng JavaScript mà không rerun Streamlit mỗi giây.
+
+Chạy bộ test UI, không cần webcam, backend hay MySQL:
+
+```powershell
+.\venv\Scripts\python.exe -X utf8 -m unittest discover -s tests -p "test_*.py" -v
+```
+
+Các test JavaScript cần Node.js trong PATH (dùng thư viện có sẵn, không cần `npm install`). Nếu thiếu Node.js, test JavaScript được báo **SKIP**. Thiết bị camera và DOM chỉ được thay thế bên trong bộ test; ứng dụng không có mock camera. Xem phạm vi và các bước kiểm thử thực tế trong [docs/webcam_test_cases.md](docs/webcam_test_cases.md).
+
+YOLO hiện vẫn đang thử nghiệm; ArcFace và MiniFASNet chưa tích hợp.
+
+---
+
 Hệ thống chấm công tự động và kiểm tra đồ bảo hộ (PPE) cho công nhân bằng AI.
 
 ---
