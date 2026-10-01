@@ -1,0 +1,60 @@
+import base64
+import os
+from datetime import datetime
+from pydantic import BaseModel, Field
+from fastapi import APIRouter, HTTPException
+
+from backend.app.config import settings
+
+router = APIRouter(prefix="/attendance", tags=["Attendance"])
+
+
+class AttendanceCaptureRequest(BaseModel):
+    action_type: str = Field(..., description="Loại điểm danh: CHECK_IN (Vào ca) hoặc CHECK_OUT (Ra ca)")
+    image_base64: str = Field(..., description="Dữ liệu ảnh dạng Base64 từ webcam")
+
+
+class AttendanceCaptureResponse(BaseModel):
+    success: bool
+    action_type: str
+    message: str
+    timestamp: str
+    image_filename: str
+
+
+@router.post("/capture", response_model=AttendanceCaptureResponse, summary="Ghi nhận ảnh chấm công từ webcam")
+def capture_attendance(data: AttendanceCaptureRequest):
+    """Tiếp nhận ảnh chụp từ Webcam trạm chấm công (Vào ca / Ra ca) và lưu trữ vào hệ thống."""
+    action = data.action_type.upper()
+    if action not in ["CHECK_IN", "CHECK_OUT"]:
+        raise HTTPException(status_code=400, detail="Loại chấm công phải là CHECK_IN hoặc CHECK_OUT.")
+
+    try:
+        # Bóc tách phần header base64 nếu có (data:image/jpeg;base64,...)
+        img_str = data.image_base64
+        if "," in img_str:
+            img_str = img_str.split(",")[1]
+
+        image_bytes = base64.b64decode(img_str)
+
+        # Đảm bảo thư mục lưu ảnh tồn tại
+        os.makedirs(settings.ATTENDANCE_IMAGE_PATH, exist_ok=True)
+
+        now = datetime.now()
+        timestamp_str = now.strftime("%Y%m%d_%H%M%S_%f")[:19]
+        filename = f"{action.lower()}_{timestamp_str}.jpg"
+        file_path = os.path.join(settings.ATTENDANCE_IMAGE_PATH, filename)
+
+        with open(file_path, "wb") as f:
+            f.write(image_bytes)
+
+        action_display = "Vào ca" if action == "CHECK_IN" else "Ra ca"
+        return AttendanceCaptureResponse(
+            success=True,
+            action_type=action,
+            message=f"Đã ghi nhận ảnh {action_display} thành công!",
+            timestamp=now.strftime("%d/%m/%Y %H:%M:%S"),
+            image_filename=filename
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Lỗi lưu trữ ảnh chấm công: {str(e)}")

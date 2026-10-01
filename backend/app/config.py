@@ -24,6 +24,10 @@ class Settings(BaseSettings):
     WORKER_IMAGE_PATH: str = "storage/workers"
     ATTENDANCE_IMAGE_PATH: str = "storage/attendance"
 
+    # Security settings
+    JWT_SECRET: str = "safe_worker_super_secret_jwt_key_2026"
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 1440  # 24 hours
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
