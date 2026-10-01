@@ -33,8 +33,11 @@ def render_webcam_component(
                 box-sizing: border-box;
                 margin: 0; padding: 0;
                 font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+                margin: 0; padding: 0;
+                font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
             }}
             body {{
+                background: transparent;
                 background: transparent;
                 color: #f8fafc;
                 display: flex;
@@ -45,15 +48,19 @@ def render_webcam_component(
             }}
 
             /* ── Camera container ── */
+
+            /* ── Camera container ── */
             .camera-container {{
                 position: relative;
                 width: 100%;
                 max-width: 580px;
                 height: 380px;
                 background: #090d16;
+                background: #090d16;
                 border: 2px solid #334155;
                 border-radius: 16px;
                 overflow: hidden;
+                box-shadow: 0 10px 25px -5px rgba(0,0,0,0.5);
                 box-shadow: 0 10px 25px -5px rgba(0,0,0,0.5);
                 display: flex;
                 justify-content: center;
@@ -79,6 +86,7 @@ def render_webcam_component(
             /* Màn hình khi camera tắt */
             .off-screen {{
                 position: absolute; inset: 0;
+                position: absolute; inset: 0;
                 background: #090d16;
                 display: flex; flex-direction: column;
                 justify-content: center; align-items: center;
@@ -89,7 +97,14 @@ def render_webcam_component(
             .off-screen .sub  {{ font-size: 13px; color: #64748b; margin-top: 4px; }}
 
             /* ── HUD Overlay ── */
+            .off-screen .icon {{ font-size: 54px; margin-bottom: 12px; color: #475569; }}
+            .off-screen .msg  {{ font-size: 16px; font-weight: 600; color: #94a3b8; }}
+            .off-screen .sub  {{ font-size: 13px; color: #64748b; margin-top: 4px; }}
+
+            /* ── HUD Overlay ── */
             .hud-overlay {{
+                position: absolute; inset: 0;
+                pointer-events: none; z-index: 10;
                 position: absolute; inset: 0;
                 pointer-events: none; z-index: 10;
                 display: none;
@@ -111,6 +126,9 @@ def render_webcam_component(
                 gap: 6px;
             }}
             .live-dot {{
+                width: 6px; height: 6px;
+                background: #22c55e; border-radius: 50%;
+                animation: pulse-dot 1.5s infinite;
                 width: 6px; height: 6px;
                 background: #22c55e; border-radius: 50%;
                 animation: pulse-dot 1.5s infinite;
@@ -277,8 +295,11 @@ def render_webcam_component(
                 align-items: center;
                 gap: 14px;
                 box-shadow: 0 4px 16px rgba(0,0,0,0.3);
+                box-shadow: 0 4px 16px rgba(0,0,0,0.3);
             }}
             .result-thumb {{
+                width: 68px; height: 68px;
+                border-radius: 10px; object-fit: cover;
                 width: 68px; height: 68px;
                 border-radius: 10px; object-fit: cover;
                 transform: scaleX(-1);
@@ -295,12 +316,17 @@ def render_webcam_component(
             }}
             .badge-checkin  {{
                 background: rgba(16,185,129,0.15);
+            .badge-checkin  {{
+                background: rgba(16,185,129,0.15);
                 color: #34d399;
+                border: 1px solid rgba(16,185,129,0.4);
                 border: 1px solid rgba(16,185,129,0.4);
             }}
             .badge-checkout {{
                 background: rgba(245,158,11,0.15);
+                background: rgba(245,158,11,0.15);
                 color: #fbbf24;
+                border: 1px solid rgba(245,158,11,0.4);
                 border: 1px solid rgba(245,158,11,0.4);
             }}
             .result-time-big {{
@@ -314,13 +340,14 @@ def render_webcam_component(
                 text-shadow: 0 0 10px rgba(56,189,248,0.35);
             }}
             .result-date {{
+            .result-date {{
                 font-size: 12px;
                 color: #94a3b8;
                 margin-top: 2px;
                 font-weight: 500;
             }}
             .result-msg {{
-                font-size: 12px;
+                font-size: 11px;
                 color: #38bdf8;
                 margin-top: 6px;
                 line-height: 1.5;
@@ -334,8 +361,10 @@ def render_webcam_component(
                 <div class="icon">📷</div>
                 <div class="msg">Webcam đang ở trạng thái TẮT</div>
                 <div class="sub">Nhấn "Bật Webcam" để kích hoạt</div>
+                <div class="sub">Nhấn "Bật Webcam" để kích hoạt</div>
             </div>
 
+            <!-- Video -->
             <!-- Video -->
             <video id="webcamVideo" autoplay playsinline muted></video>
 
@@ -379,7 +408,12 @@ def render_webcam_component(
         </div>
 
         <!-- Nút điều khiển -->
+        <!-- Nút điều khiển -->
         <div class="control-panel">
+            <button id="btnStart"    class="btn btn-start"    onclick="startCamera()">▶️ Bật Webcam</button>
+            <button id="btnCheckIn"  class="btn btn-checkin"  style="display:none" onclick="captureAttendance('CHECK_IN')">🟢 Vào ca</button>
+            <button id="btnCheckOut" class="btn btn-checkout" style="display:none" onclick="captureAttendance('CHECK_OUT')">🔴 Ra ca</button>
+            <button id="btnStop"     class="btn btn-stop"     style="display:none" onclick="stopCamera()">⏹️ Tắt</button>
             <button id="btnStart"    class="btn btn-start"    onclick="startCamera()">▶️ Bật Webcam</button>
             <button id="btnCheckIn"  class="btn btn-checkin"  style="display:none" onclick="captureAttendance('CHECK_IN')">🟢 Vào ca</button>
             <button id="btnCheckOut" class="btn btn-checkout" style="display:none" onclick="captureAttendance('CHECK_OUT')">🔴 Ra ca</button>
@@ -387,7 +421,9 @@ def render_webcam_component(
         </div>
 
         <!-- Kết quả chấm công -->
+        <!-- Kết quả chấm công -->
         <div id="resultCard" class="result-card">
+            <img id="resultThumb" class="result-thumb" src="" alt="Snapshot"/>
             <img id="resultThumb" class="result-thumb" src="" alt="Snapshot"/>
             <div class="result-details">
                 <div id="resultBadge"   class="result-badge badge-checkin">VÀO CA</div>
@@ -475,6 +511,7 @@ def render_webcam_component(
                         audio: false
                     }});
                     videoStream     = stream;
+                    videoStream     = stream;
                     video.srcObject = stream;
 
                     video.onloadedmetadata = () => {{
@@ -501,7 +538,7 @@ def render_webcam_component(
                 }}
             }}
 
-            // 2. Tắt Webcam
+            // ── Tắt camera ──
             function stopCamera() {{
                 if (detectInterval) {{
                     clearInterval(detectInterval);
@@ -525,6 +562,7 @@ def render_webcam_component(
                 btnStart.style.display    = "flex";
                 btnCheckIn.style.display  = "none";
                 btnCheckOut.style.display = "none";
+                btnStop.style.display     = "none";
                 btnStop.style.display     = "none";
             }}
 
@@ -656,6 +694,7 @@ def render_webcam_component(
                 // Flash effect
                 flashEffect.style.opacity = "0.85";
                 setTimeout(() => {{ flashEffect.style.opacity = "0"; }}, 150);
+                setTimeout(() => {{ flashEffect.style.opacity = "0"; }}, 150);
 
                 const w = video.videoWidth  || 640;
                 const h = video.videoHeight || 480;
@@ -663,6 +702,7 @@ def render_webcam_component(
                 canvas.height = h;
 
                 const ctx = canvas.getContext("2d");
+                ctx.translate(w, 0);
                 ctx.translate(w, 0);
                 ctx.scale(-1, 1);
                 ctx.drawImage(video, 0, 0, w, h);
@@ -710,6 +750,8 @@ def render_webcam_component(
                 if (actionType === "CHECK_IN") {{
                     resultBadge.textContent = "🟢 VÀO CA";
                     resultBadge.className   = "result-badge badge-checkin";
+                    resultBadge.textContent = "🟢 VÀO CA";
+                    resultBadge.className   = "result-badge badge-checkin";
                 }} else {{
                     resultBadge.textContent = "🔴 RA CA";
                     resultBadge.className   = "result-badge badge-checkout";
@@ -720,15 +762,21 @@ def render_webcam_component(
                 resultCard.style.display  = "flex";
 
                 sendToBackend(actionType, dataUrl, isoTimestamp);
+                sendToBackend(actionType, dataUrl, isoTimestamp);
             }}
 
             async function sendToBackend(actionType, base64Image, isoTimestamp) {{
+            async function sendToBackend(actionType, base64Image, isoTimestamp) {{
                 try {{
+                    const res = await fetch(BACKEND_URL, {{
                     const res = await fetch(BACKEND_URL, {{
                         method: "POST",
                         headers: {{ "Content-Type": "application/json" }},
+                        headers: {{ "Content-Type": "application/json" }},
                         body: JSON.stringify({{
                             action_type: actionType,
+                            image_base64: base64Image,
+                            client_timestamp: isoTimestamp
                             image_base64: base64Image,
                             client_timestamp: isoTimestamp
                         }})

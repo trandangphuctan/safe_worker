@@ -2,6 +2,7 @@ import base64
 import os
 from datetime import datetime
 from typing import Optional
+from typing import Optional
 from pydantic import BaseModel, Field
 from fastapi import APIRouter, HTTPException
 
@@ -19,12 +20,18 @@ class AttendanceCaptureRequest(BaseModel):
         None,
         description="Thời gian chụp ảnh từ phía client (ISO 8601). Nếu không có, server tự lấy."
     )
+    client_timestamp: Optional[str] = Field(
+        None,
+        description="Thời gian chụp ảnh từ phía client (ISO 8601). Nếu không có, server tự lấy."
+    )
 
 
 class AttendanceCaptureResponse(BaseModel):
     success: bool
     action_type: str
     message: str
+    timestamp: str          # Thời gian hiển thị: DD/MM/YYYY HH:MM:SS
+    timestamp_iso: str      # Thời gian ISO để xử lý tiếp: YYYY-MM-DDTHH:MM:SS
     timestamp: str          # Thời gian hiển thị: DD/MM/YYYY HH:MM:SS
     timestamp_iso: str      # Thời gian ISO để xử lý tiếp: YYYY-MM-DDTHH:MM:SS
     image_filename: str
@@ -63,7 +70,18 @@ def capture_attendance(data: AttendanceCaptureRequest):
         # Xác định thời gian chấm công:
         # Ưu tiên dùng timestamp từ client (đồng hồ thiết bị chấm công),
         # fallback về server time nếu client không gửi.
+        # Xác định thời gian chấm công:
+        # Ưu tiên dùng timestamp từ client (đồng hồ thiết bị chấm công),
+        # fallback về server time nếu client không gửi.
         now = datetime.now()
+        if data.client_timestamp:
+            try:
+                # Hỗ trợ cả ISO string có/không có ms: "2026-10-01T16:30:45.123" hoặc "2026-10-01T16:30:45"
+                ts_clean = data.client_timestamp.replace("Z", "").split(".")[0]
+                now = datetime.fromisoformat(ts_clean)
+            except ValueError:
+                pass  # Nếu parse lỗi thì dùng server time
+
         if data.client_timestamp:
             try:
                 # Hỗ trợ cả ISO string có/không có ms: "2026-10-01T16:30:45.123" hoặc "2026-10-01T16:30:45"
