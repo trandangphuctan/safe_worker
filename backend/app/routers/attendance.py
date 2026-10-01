@@ -1,6 +1,7 @@
 import base64
 import os
 from datetime import datetime
+from typing import Optional
 from pydantic import BaseModel, Field
 from fastapi import APIRouter, HTTPException
 
@@ -14,13 +15,18 @@ router = APIRouter(prefix="/attendance", tags=["Attendance"])
 class AttendanceCaptureRequest(BaseModel):
     action_type: str = Field(..., description="Loại điểm danh: CHECK_IN (Vào ca) hoặc CHECK_OUT (Ra ca)")
     image_base64: str = Field(..., description="Dữ liệu ảnh dạng Base64 từ webcam")
+    client_timestamp: Optional[str] = Field(
+        None,
+        description="Thời gian chụp ảnh từ phía client (ISO 8601). Nếu không có, server tự lấy."
+    )
 
 
 class AttendanceCaptureResponse(BaseModel):
     success: bool
     action_type: str
     message: str
-    timestamp: str
+    timestamp: str          # Thời gian hiển thị: DD/MM/YYYY HH:MM:SS
+    timestamp_iso: str      # Thời gian ISO để xử lý tiếp: YYYY-MM-DDTHH:MM:SS
     image_filename: str
     ppe_pass: Optional[bool] = None
     ppe_status: Optional[str] = None
@@ -30,6 +36,10 @@ class AttendanceCaptureResponse(BaseModel):
 
 @router.post("/capture", response_model=AttendanceCaptureResponse, summary="Ghi nhận ảnh chấm công từ webcam")
 def capture_attendance(data: AttendanceCaptureRequest):
+    """
+    Tiếp nhận ảnh chụp từ Webcam trạm chấm công (Vào ca / Ra ca).
+    Lưu ảnh và trả về timestamp chính xác của lần chấm công.
+    """
     """Tiếp nhận ảnh chụp từ Webcam trạm chấm công (Vào ca / Ra ca), chạy kiểm tra PPE và lưu trữ vào hệ thống."""
     action = data.action_type.upper()
     if action not in ["CHECK_IN", "CHECK_OUT"]:
@@ -51,7 +61,18 @@ def capture_attendance(data: AttendanceCaptureRequest):
         # Đảm bảo thư mục lưu ảnh tồn tại
         os.makedirs(settings.ATTENDANCE_IMAGE_PATH, exist_ok=True)
 
+        # Xác định thời gian chấm công:
+        # Ưu tiên dùng timestamp từ client (đồng hồ thiết bị chấm công),
+        # fallback về server time nếu client không gửi.
         now = datetime.now()
+        if data.client_timestamp:
+            try:
+                # Hỗ trợ cả ISO string có/không có ms: "2026-10-01T16:30:45.123" hoặc "2026-10-01T16:30:45"
+                ts_clean = data.client_timestamp.replace("Z", "").split(".")[0]
+                now = datetime.fromisoformat(ts_clean)
+            except ValueError:
+                pass  # Nếu parse lỗi thì dùng server time
+
         timestamp_str = now.strftime("%Y%m%d_%H%M%S_%f")[:19]
         filename = f"{action.lower()}_{timestamp_str}.jpg"
         file_path = os.path.join(settings.ATTENDANCE_IMAGE_PATH, filename)
@@ -65,8 +86,11 @@ def capture_attendance(data: AttendanceCaptureRequest):
         return AttendanceCaptureResponse(
             success=True,
             action_type=action,
+            message=f"Đã ghi nhận {action_display} lúc {now.strftime('%H:%M:%S')} ngày {now.strftime('%d/%m/%Y')}",
             message=f"Đã ghi nhận ảnh {action_display} thành công!{ppe_msg}",
             timestamp=now.strftime("%d/%m/%Y %H:%M:%S"),
+            timestamp_iso=now.strftime("%Y-%m-%dT%H:%M:%S"),
+            image_filename=filename
             image_filename=filename,
             ppe_pass=ppe_res.get("ppe_pass"),
             ppe_status=ppe_res.get("status_message"),
