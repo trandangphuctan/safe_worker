@@ -38,9 +38,8 @@ class AttendanceCaptureResponse(BaseModel):
 def capture_attendance(data: AttendanceCaptureRequest):
     """
     Tiếp nhận ảnh chụp từ Webcam trạm chấm công (Vào ca / Ra ca).
-    Lưu ảnh và trả về timestamp chính xác của lần chấm công.
+    Chạy kiểm tra PPE, lưu ảnh và trả về timestamp chính xác của lần chấm công.
     """
-    """Tiếp nhận ảnh chụp từ Webcam trạm chấm công (Vào ca / Ra ca), chạy kiểm tra PPE và lưu trữ vào hệ thống."""
     action = data.action_type.upper()
     if action not in ["CHECK_IN", "CHECK_OUT"]:
         raise HTTPException(status_code=400, detail="Loại chấm công phải là CHECK_IN hoặc CHECK_OUT.")
@@ -86,11 +85,9 @@ def capture_attendance(data: AttendanceCaptureRequest):
         return AttendanceCaptureResponse(
             success=True,
             action_type=action,
-            message=f"Đã ghi nhận {action_display} lúc {now.strftime('%H:%M:%S')} ngày {now.strftime('%d/%m/%Y')}",
-            message=f"Đã ghi nhận ảnh {action_display} thành công!{ppe_msg}",
+            message=f"Đã ghi nhận {action_display} lúc {now.strftime('%H:%M:%S')} ngày {now.strftime('%d/%m/%Y')}{ppe_msg}",
             timestamp=now.strftime("%d/%m/%Y %H:%M:%S"),
             timestamp_iso=now.strftime("%Y-%m-%dT%H:%M:%S"),
-            image_filename=filename
             image_filename=filename,
             ppe_pass=ppe_res.get("ppe_pass"),
             ppe_status=ppe_res.get("status_message"),
