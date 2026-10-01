@@ -1,12 +1,17 @@
 import streamlit as st
 import streamlit.components.v1 as components
 
-def render_webcam_component(backend_url: str = "http://127.0.0.1:8000/api/attendance/capture"):
+def render_webcam_component(
+    backend_url: str = "http://127.0.0.1:8000/api/attendance/capture",
+    ppe_detect_url: str = "http://127.0.0.1:8000/api/ppe/detect"
+):
     """
-    Render HTML5/WebRTC Webcam component with 3 action buttons:
-    - Vào ca (Check-in)
-    - Ra ca (Check-out)
-    - Tắt (Turn off)
+    Render HTML5/WebRTC Webcam component with:
+    - Live feed from existing camera
+    - Realtime YOLO11 PPE Detection HUD
+    - 3 action buttons: Vào ca (Check-in), Ra ca (Check-out), Tắt (Turn off)
+    - Live PPE Compliance display (ĐẠT / KHÔNG ĐẠT / Không có công nhân)
+    - Latency (ms) & FPS live meter
     """
     html_code = f"""
     <!DOCTYPE html>
@@ -27,8 +32,9 @@ def render_webcam_component(backend_url: str = "http://127.0.0.1:8000/api/attend
                 flex-direction: column;
                 align-items: center;
                 width: 100%;
-                overflow: hidden;
+                overflow: visible;
             }}
+
             .camera-container {{
                 position: relative;
                 width: 100%;
@@ -49,6 +55,16 @@ def render_webcam_component(backend_url: str = "http://127.0.0.1:8000/api/attend
                 object-fit: cover;
                 transform: scaleX(-1); /* Lật gương cho tự nhiên */
             }}
+            /* Canvas vẽ overlay detection trực tiếp */
+            #detectionCanvas {{
+                position: absolute;
+                top: 0;
+                left: 0;
+                width: 100%;
+                height: 100%;
+                pointer-events: none;
+                z-index: 8;
+            }}
             /* Màn hình khi camera tắt */
             .off-screen {{
                 position: absolute;
@@ -60,7 +76,7 @@ def render_webcam_component(backend_url: str = "http://127.0.0.1:8000/api/attend
                 justify-content: center;
                 align-items: center;
                 color: #64748b;
-                z-index: 5;
+                z-index: 15;
             }}
             .off-screen .icon {{
                 font-size: 54px;
@@ -82,9 +98,9 @@ def render_webcam_component(backend_url: str = "http://127.0.0.1:8000/api/attend
             }}
             .live-badge {{
                 position: absolute;
-                top: 14px;
-                left: 14px;
-                background: rgba(15, 23, 42, 0.85);
+                top: 12px;
+                left: 12px;
+                background: rgba(15, 23, 42, 0.88);
                 border: 1px solid #22c55e;
                 color: #22c55e;
                 font-size: 11px;
@@ -107,29 +123,82 @@ def render_webcam_component(backend_url: str = "http://127.0.0.1:8000/api/attend
                 50% {{ opacity: 0.3; transform: scale(0.85); }}
                 100% {{ opacity: 1; transform: scale(1); }}
             }}
-            .target-box {{
+            .fps-badge {{
                 position: absolute;
-                top: 50%; left: 50%;
-                transform: translate(-50%, -50%);
-                width: 200px; height: 250px;
-                border: 2px dashed rgba(56, 189, 248, 0.65);
-                border-radius: 16px;
-                box-shadow: 0 0 20px rgba(56, 189, 248, 0.15);
+                top: 12px;
+                right: 12px;
+                background: rgba(15, 23, 42, 0.88);
+                border: 1px solid #0284c7;
+                color: #38bdf8;
+                font-size: 11px;
+                font-weight: 600;
+                padding: 4px 10px;
+                border-radius: 20px;
+                display: flex;
+                align-items: center;
+                gap: 6px;
             }}
-            .scan-line {{
+            /* Banner PPE Status bar dưới đáy camera */
+            .ppe-status-bar {{
                 position: absolute;
-                width: 100%;
-                height: 3px;
-                background: linear-gradient(90deg, transparent, #38bdf8, transparent);
-                box-shadow: 0 0 8px #38bdf8;
-                animation: scan 2.2s infinite ease-in-out;
+                bottom: 0;
+                left: 0;
+                right: 0;
+                background: linear-gradient(180deg, rgba(15,23,42,0) 0%, rgba(15,23,42,0.95) 40%, rgba(15,23,42,0.98) 100%);
+                padding: 10px 14px;
+                display: flex;
+                justify-content: space-between;
+                align-items: center;
+                z-index: 12;
             }}
-            @keyframes scan {{
-                0% {{ top: 0%; opacity: 0.2; }}
-                50% {{ opacity: 1; }}
-                100% {{ top: 98%; opacity: 0.2; }}
+            .ppe-pill {{
+                display: inline-flex;
+                align-items: center;
+                gap: 6px;
+                padding: 5px 12px;
+                border-radius: 8px;
+                font-size: 12px;
+                font-weight: 700;
+                letter-spacing: 0.5px;
             }}
-            /* Hiệu ứng chớp sáng khi chụp */
+            .ppe-pill-pass {{
+                background-color: rgba(16, 185, 129, 0.25);
+                border: 1px solid #10b981;
+                color: #34d399;
+            }}
+            .ppe-pill-fail {{
+                background-color: rgba(239, 68, 68, 0.25);
+                border: 1px solid #ef4444;
+                color: #f87171;
+            }}
+            .ppe-pill-none {{
+                background-color: rgba(100, 116, 139, 0.25);
+                border: 1px solid #64748b;
+                color: #cbd5e1;
+            }}
+            .ppe-indicators {{
+                display: flex;
+                gap: 8px;
+                font-size: 11px;
+                font-weight: 600;
+            }}
+            .ppe-tag {{
+                padding: 3px 8px;
+                border-radius: 6px;
+                display: flex;
+                align-items: center;
+                gap: 4px;
+            }}
+            .ppe-tag-ok {{
+                background: rgba(16, 185, 129, 0.2);
+                border: 1px solid #10b981;
+                color: #6ee7b7;
+            }}
+            .ppe-tag-miss {{
+                background: rgba(239, 68, 68, 0.2);
+                border: 1px solid #ef4444;
+                color: #fca5a5;
+            }}
             .flash-effect {{
                 position: absolute;
                 top: 0; left: 0; width: 100%; height: 100%;
@@ -141,7 +210,7 @@ def render_webcam_component(backend_url: str = "http://127.0.0.1:8000/api/attend
             }}
             /* Thanh điều khiển 3 nút */
             .control-panel {{
-                margin-top: 18px;
+                margin-top: 14px;
                 display: flex;
                 gap: 12px;
                 width: 100%;
@@ -150,8 +219,8 @@ def render_webcam_component(backend_url: str = "http://127.0.0.1:8000/api/attend
             }}
             .btn {{
                 flex: 1;
-                padding: 13px 16px;
-                font-size: 15px;
+                padding: 12px 14px;
+                font-size: 14px;
                 font-weight: 700;
                 border: none;
                 border-radius: 10px;
@@ -194,20 +263,15 @@ def render_webcam_component(backend_url: str = "http://127.0.0.1:8000/api/attend
             .btn-stop:hover {{
                 background: linear-gradient(135deg, #dc2626 0%, #b91c1c 100%);
             }}
-            .btn:disabled {{
-                opacity: 0.5;
-                cursor: not-allowed;
-                transform: none;
-            }}
             /* Thẻ thông báo kết quả chụp */
             .result-card {{
-                margin-top: 16px;
+                margin-top: 14px;
                 width: 100%;
                 max-width: 580px;
                 background-color: #1e293b;
                 border: 1px solid #334155;
                 border-radius: 12px;
-                padding: 14px 18px;
+                padding: 12px 16px;
                 display: none;
                 align-items: center;
                 gap: 14px;
@@ -225,7 +289,7 @@ def render_webcam_component(backend_url: str = "http://127.0.0.1:8000/api/attend
                 display: inline-block;
                 padding: 3px 10px;
                 border-radius: 6px;
-                font-size: 12px;
+                font-size: 11px;
                 font-weight: 700;
                 margin-bottom: 4px;
             }}
@@ -243,12 +307,12 @@ def render_webcam_component(backend_url: str = "http://127.0.0.1:8000/api/attend
                 flex: 1;
             }}
             .result-title {{
-                font-size: 14px;
+                font-size: 13px;
                 font-weight: 700;
                 color: #f8fafc;
             }}
             .result-time {{
-                font-size: 12px;
+                font-size: 11px;
                 color: #94a3b8;
             }}
             .result-msg {{
@@ -270,14 +334,32 @@ def render_webcam_component(backend_url: str = "http://127.0.0.1:8000/api/attend
             <!-- Video trực tiếp -->
             <video id="webcamVideo" autoplay playsinline muted></video>
 
+            <!-- Canvas vẽ Bounding Box realtime -->
+            <canvas id="detectionCanvas"></canvas>
+
             <!-- Lớp phủ HUD AI -->
             <div id="hudOverlay" class="hud-overlay">
                 <div class="live-badge">
                     <div class="live-dot"></div>
-                    <span>LIVE WEBCAM</span>
+                    <span>YOLO11 PPE LIVE</span>
                 </div>
-                <div class="target-box">
-                    <div class="scan-line"></div>
+                <div id="fpsBadge" class="fps-badge">
+                    <span>⚡ 0 ms | 0 FPS</span>
+                </div>
+                
+                <!-- Thanh hiển thị trạng thái PPE -->
+                <div class="ppe-status-bar">
+                    <div id="ppePill" class="ppe-pill ppe-pill-none">
+                        <span>🔍 Đang quét...</span>
+                    </div>
+                    <div class="ppe-indicators">
+                        <div id="tagHelmet" class="ppe-tag ppe-tag-miss">
+                            <span id="iconHelmet">❌</span> Mũ công nhân
+                        </div>
+                        <div id="tagVest" class="ppe-tag ppe-tag-miss">
+                            <span id="iconVest">❌</span> Áo bảo hộ
+                        </div>
+                    </div>
                 </div>
             </div>
 
@@ -315,21 +397,33 @@ def render_webcam_component(backend_url: str = "http://127.0.0.1:8000/api/attend
             </div>
         </div>
 
-        <!-- Canvas ẩn để xử lý ảnh chụp -->
+        <!-- Canvas ẩn để capture frame gửi backend -->
         <canvas id="captureCanvas" style="display: none;"></canvas>
 
         <script>
             let videoStream = null;
+            let detectInterval = null;
+            let isDetecting = false;
+
             const video = document.getElementById("webcamVideo");
             const offScreen = document.getElementById("offScreen");
             const hudOverlay = document.getElementById("hudOverlay");
             const flashEffect = document.getElementById("flashEffect");
             const canvas = document.getElementById("captureCanvas");
+            const detectionCanvas = document.getElementById("detectionCanvas");
+            const detCtx = detectionCanvas.getContext("2d");
 
             const btnStart = document.getElementById("btnStart");
             const btnCheckIn = document.getElementById("btnCheckIn");
             const btnCheckOut = document.getElementById("btnCheckOut");
             const btnStop = document.getElementById("btnStop");
+
+            const fpsBadge = document.getElementById("fpsBadge");
+            const ppePill = document.getElementById("ppePill");
+            const tagHelmet = document.getElementById("tagHelmet");
+            const tagVest = document.getElementById("tagVest");
+            const iconHelmet = document.getElementById("iconHelmet");
+            const iconVest = document.getElementById("iconVest");
 
             const resultCard = document.getElementById("resultCard");
             const resultThumb = document.getElementById("resultThumb");
@@ -339,21 +433,36 @@ def render_webcam_component(backend_url: str = "http://127.0.0.1:8000/api/attend
             const resultMsg = document.getElementById("resultMsg");
 
             const BACKEND_ENDPOINT = "{backend_url}";
+            const PPE_ENDPOINT = "{ppe_detect_url}";
+
+            // Bảng màu cho các class
+            const CLASS_COLORS = {{
+                "person": "#f59e0b",
+                "helmet": "#10b981",
+                "safety_vest": "#38bdf8",
+                "no_helmet": "#ef4444",
+                "no_vest": "#f43f5e"
+            }};
 
             // 1. Mở Webcam
             async function startCamera() {{
                 try {{
                     const stream = await navigator.mediaDevices.getUserMedia({{
                         video: {{
-                            width: {{ ideal: 1280 }},
-                            height: {{ ideal: 720 }},
+                            width: {{ ideal: 640 }},
+                            height: {{ ideal: 480 }},
                             facingMode: "user"
                         }},
                         audio: false
                     }});
                     videoStream = stream;
                     video.srcObject = stream;
-                    
+
+                    video.onloadedmetadata = () => {{
+                        detectionCanvas.width = video.videoWidth || 640;
+                        detectionCanvas.height = video.videoHeight || 480;
+                    }};
+
                     offScreen.style.display = "none";
                     hudOverlay.style.display = "block";
 
@@ -362,6 +471,9 @@ def render_webcam_component(backend_url: str = "http://127.0.0.1:8000/api/attend
                     btnCheckIn.style.display = "flex";
                     btnCheckOut.style.display = "flex";
                     btnStop.style.display = "flex";
+
+                    // Bắt đầu vòng lặp Realtime PPE Detection (~3-4 FPS để tối ưu CPU)
+                    startRealtimePPEDetection();
                 }} catch (err) {{
                     alert("Không thể truy cập Webcam: " + (err.message || "Vui lòng cấp quyền truy cập camera cho trình duyệt."));
                 }}
@@ -369,6 +481,10 @@ def render_webcam_component(backend_url: str = "http://127.0.0.1:8000/api/attend
 
             // 2. Tắt Webcam
             function stopCamera() {{
+                if (detectInterval) {{
+                    clearInterval(detectInterval);
+                    detectInterval = null;
+                }}
                 if (videoStream) {{
                     videoStream.getTracks().forEach(track => track.stop());
                     videoStream = null;
@@ -376,6 +492,7 @@ def render_webcam_component(backend_url: str = "http://127.0.0.1:8000/api/attend
                 video.srcObject = null;
                 offScreen.style.display = "flex";
                 hudOverlay.style.display = "none";
+                detCtx.clearRect(0, 0, detectionCanvas.width, detectionCanvas.height);
 
                 // Đổi hiển thị nút bấm
                 btnStart.style.display = "flex";
@@ -384,31 +501,153 @@ def render_webcam_component(backend_url: str = "http://127.0.0.1:8000/api/attend
                 btnStop.style.display = "none";
             }}
 
-            // 3. Chụp ảnh Chấm công (Vào ca / Ra ca)
-            function captureAttendance(actionType) {{
-                if (!videoStream) return;
+            // 3. Vòng lặp Realtime PPE Detection
+            function startRealtimePPEDetection() {{
+                if (detectInterval) clearInterval(detectInterval);
+                detectInterval = setInterval(async () => {{
+                    if (!videoStream || isDetecting || video.readyState < 2) return;
+                    isDetecting = true;
+                    try {{
+                        await performPPEDetection();
+                    }} catch (e) {{
+                        console.warn("PPE detect error:", e);
+                    }} finally {{
+                        isDetecting = false;
+                    }}
+                }}, 300); // 300ms (~3.3 FPS)
+            }}
 
-                // Hiệu ứng chớp sáng camera
-                flashEffect.style.opacity = "0.85";
-                setTimeout(() => {{
-                    flashEffect.style.opacity = "0";
-                }}, 150);
-
-                // Chụp khung hình hiện tại lên Canvas
+            async function performPPEDetection() {{
                 const width = video.videoWidth || 640;
                 const height = video.videoHeight || 480;
                 canvas.width = width;
                 canvas.height = height;
 
                 const ctx = canvas.getContext("2d");
-                // Lật gương ngang để khớp góc nhìn tự nhiên
+                // Vẽ frame gốc (không lật ngang ở đây vì backend cần tọa độ chuẩn)
+                ctx.drawImage(video, 0, 0, width, height);
+                const dataUrl = canvas.toDataURL("image/jpeg", 0.7);
+
+                const startTime = performance.now();
+                const res = await fetch(PPE_ENDPOINT, {{
+                    method: "POST",
+                    headers: {{ "Content-Type": "application/json" }},
+                    body: JSON.stringify({{ image_base64: dataUrl, return_annotated: false }})
+                }});
+
+                if (!res.ok) return;
+                const data = await res.json();
+                const totalTime = Math.round(performance.now() - startTime);
+
+                // Cập nhật FPS badge
+                fpsBadge.textContent = "⚡ " + (data.inference_time_ms || totalTime) + " ms | " + (data.fps || Math.round(1000/totalTime)) + " FPS";
+
+                // Cập nhật trạng thái PPE
+                updatePPEStatusUI(data);
+
+                // Vẽ Bounding Boxes lên Canvas
+                drawDetections(data.detections || [], width, height);
+            }}
+
+            function updatePPEStatusUI(data) {{
+                if (data.status === "PASS") {{
+                    ppePill.className = "ppe-pill ppe-pill-pass";
+                    ppePill.innerHTML = "<span>🛡️ PPE: ĐẠT</span>";
+                }} else if (data.status === "FAIL") {{
+                    ppePill.className = "ppe-pill ppe-pill-fail";
+                    ppePill.innerHTML = "<span>⚠️ PPE: KHÔNG ĐẠT</span>";
+                }} else {{
+                    ppePill.className = "ppe-pill ppe-pill-none";
+                    ppePill.innerHTML = "<span>👤 " + (data.status_message || "Không phát hiện công nhân") + "</span>";
+                }}
+
+                if (data.helmet) {{
+                    tagHelmet.className = "ppe-tag ppe-tag-ok";
+                    iconHelmet.textContent = "✅";
+                }} else {{
+                    tagHelmet.className = "ppe-tag ppe-tag-miss";
+                    iconHelmet.textContent = "❌";
+                }}
+
+                if (data.safety_vest) {{
+                    tagVest.className = "ppe-tag ppe-tag-ok";
+                    iconVest.textContent = "✅";
+                }} else {{
+                    tagVest.className = "ppe-tag ppe-tag-miss";
+                    iconVest.textContent = "❌";
+                }}
+            }}
+
+            function drawDetections(detections, vidW, vidH) {{
+                detCtx.clearRect(0, 0, detectionCanvas.width, detectionCanvas.height);
+                if (!detections || detections.length === 0) return;
+
+                const scaleX = detectionCanvas.width / vidW;
+                const scaleY = detectionCanvas.height / vidH;
+
+                detections.forEach(det => {{
+                    const [rawX1, y1, rawX2, y2] = det.bbox;
+                    const cls = det.class;
+                    const conf = Math.round(det.confidence * 100);
+
+                    // Vì thẻ video có scaleX(-1) để soi gương, canvas cũng cần lật trục X tương ứng
+                    const x1 = (vidW - rawX2) * scaleX;
+                    const x2 = (vidW - rawX1) * scaleX;
+                    const dy1 = y1 * scaleY;
+                    const dy2 = y2 * scaleY;
+                    const boxW = x2 - x1;
+                    const boxH = dy2 - dy1;
+
+                    const color = CLASS_COLORS[cls] || "#38bdf8";
+
+                    // Vẽ viền hộp
+                    detCtx.strokeStyle = color;
+                    detCtx.lineWidth = cls === "person" ? 3 : 2;
+                    detCtx.strokeRect(x1, dy1, boxW, boxH);
+
+                    const CLASS_LABELS = {{
+                        "helmet": "Mũ công nhân",
+                        "safety_vest": "Áo bảo hộ",
+                        "no_helmet": "Không mũ",
+                        "no_vest": "Không áo",
+                        "person": "Công nhân"
+                    }};
+                    const labelText = (CLASS_LABELS[cls] || cls) + " " + conf + "%";
+                    detCtx.font = "bold 11px sans-serif";
+                    const textMetrics = detCtx.measureText(labelText);
+                    const tagW = textMetrics.width + 8;
+                    const tagH = 18;
+
+                    detCtx.fillStyle = color;
+                    detCtx.fillRect(x1, Math.max(dy1 - tagH, 0), tagW, tagH);
+
+                    detCtx.fillStyle = "#ffffff";
+                    detCtx.fillText(labelText, x1 + 4, Math.max(dy1 - 4, 12));
+                }});
+            }}
+
+            // 4. Chụp ảnh Chấm công (Vào ca / Ra ca)
+            function captureAttendance(actionType) {{
+                if (!videoStream) return;
+
+                // Hiệu ứng flash khi chụp
+                flashEffect.style.opacity = "0.85";
+                setTimeout(() => {{
+                    flashEffect.style.opacity = "0";
+                }}, 150);
+
+                const width = video.videoWidth || 640;
+                const height = video.videoHeight || 480;
+                canvas.width = width;
+                canvas.height = height;
+
+                const ctx = canvas.getContext("2d");
                 ctx.translate(width, 0);
                 ctx.scale(-1, 1);
                 ctx.drawImage(video, 0, 0, width, height);
 
                 const dataUrl = canvas.toDataURL("image/jpeg", 0.92);
 
-                // Cập nhật thông tin lên thẻ kết quả
                 const now = new Date();
                 const timeString = now.toLocaleTimeString("vi-VN") + " - " + now.toLocaleDateString("vi-VN");
 
@@ -418,18 +657,16 @@ def render_webcam_component(backend_url: str = "http://127.0.0.1:8000/api/attend
                 if (actionType === "CHECK_IN") {{
                     resultBadge.textContent = "🟢 VÀO CA (CHECK-IN)";
                     resultBadge.className = "result-badge badge-checkin";
-                    resultTitle.textContent = "Đã ghi nhận ảnh Vào ca";
-                    resultMsg.textContent = "Gửi ảnh kiểm tra khuôn mặt & đồ bảo hộ PPE...";
+                    resultTitle.textContent = "Đã chụp ảnh Vào ca";
+                    resultMsg.textContent = "Gửi ảnh kiểm tra đồ bảo hộ PPE...";
                 }} else {{
                     resultBadge.textContent = "🔴 RA CA (CHECK-OUT)";
                     resultBadge.className = "result-badge badge-checkout";
-                    resultTitle.textContent = "Đã ghi nhận ảnh Ra ca";
+                    resultTitle.textContent = "Đã chụp ảnh Ra ca";
                     resultMsg.textContent = "Ghi nhận giờ kết thúc ca làm việc...";
                 }}
 
                 resultCard.style.display = "flex";
-
-                // Gửi dữ liệu ảnh lên Backend FastAPI để lưu trữ
                 sendToBackend(actionType, dataUrl);
             }}
 
@@ -437,9 +674,7 @@ def render_webcam_component(backend_url: str = "http://127.0.0.1:8000/api/attend
                 try {{
                     const response = await fetch(BACKEND_ENDPOINT, {{
                         method: "POST",
-                        headers: {{
-                            "Content-Type": "application/json"
-                        }},
+                        headers: {{ "Content-Type": "application/json" }},
                         body: JSON.stringify({{
                             action_type: actionType,
                             image_base64: base64Image
@@ -461,4 +696,4 @@ def render_webcam_component(backend_url: str = "http://127.0.0.1:8000/api/attend
     </html>
     """
 
-    components.html(html_code, height=520, scrolling=False)
+    components.html(html_code, height=600, scrolling=False)

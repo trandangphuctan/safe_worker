@@ -149,3 +149,39 @@ def check_worker_code_exists(worker_code: str) -> Tuple[bool, bool]:
         return False, False
     except requests.exceptions.RequestException:
         return False, False
+
+
+# ==========================================
+# PPE Detection API Functions
+# ==========================================
+
+def detect_ppe_from_image(image_base64: str, return_annotated: bool = True) -> Tuple[bool, Optional[Dict[str, Any]], str]:
+    """
+    Gửi ảnh base64 lên endpoint /api/ppe/detect để chạy YOLO11 PPE Detection.
+    """
+    url = f"{API_BASE_URL}/ppe/detect"
+    try:
+        response = requests.post(
+            url,
+            json={"image_base64": image_base64, "return_annotated": return_annotated},
+            timeout=10
+        )
+        if response.status_code == 200:
+            return True, response.json(), "OK"
+        detail = response.json().get("detail", f"Lỗi phân tích PPE: {response.status_code}")
+        return False, None, detail
+    except requests.exceptions.RequestException as e:
+        return False, None, f"Không thể kết nối Backend PPE API: {str(e)}"
+
+
+def get_ppe_model_info() -> Tuple[bool, Optional[Dict[str, Any]], str]:
+    """Lấy thông tin cấu hình model YOLO PPE từ Backend."""
+    url = f"{API_BASE_URL}/ppe/info"
+    try:
+        response = requests.get(url, timeout=5)
+        if response.status_code == 200:
+            return True, response.json(), "OK"
+        return False, None, f"Lỗi: {response.status_code}"
+    except requests.exceptions.RequestException:
+        return False, None, "Không thể kết nối Backend."
+

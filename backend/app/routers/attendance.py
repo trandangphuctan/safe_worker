@@ -6,6 +6,8 @@ from fastapi import APIRouter, HTTPException
 
 from backend.app.config import settings
 
+from backend.app.services.ppe_detection_service import ppe_detection_service
+
 router = APIRouter(prefix="/attendance", tags=["Attendance"])
 
 
@@ -20,11 +22,15 @@ class AttendanceCaptureResponse(BaseModel):
     message: str
     timestamp: str
     image_filename: str
+    ppe_pass: Optional[bool] = None
+    ppe_status: Optional[str] = None
+    helmet: Optional[bool] = None
+    safety_vest: Optional[bool] = None
 
 
 @router.post("/capture", response_model=AttendanceCaptureResponse, summary="Ghi nhận ảnh chấm công từ webcam")
 def capture_attendance(data: AttendanceCaptureRequest):
-    """Tiếp nhận ảnh chụp từ Webcam trạm chấm công (Vào ca / Ra ca) và lưu trữ vào hệ thống."""
+    """Tiếp nhận ảnh chụp từ Webcam trạm chấm công (Vào ca / Ra ca), chạy kiểm tra PPE và lưu trữ vào hệ thống."""
     action = data.action_type.upper()
     if action not in ["CHECK_IN", "CHECK_OUT"]:
         raise HTTPException(status_code=400, detail="Loại chấm công phải là CHECK_IN hoặc CHECK_OUT.")
@@ -33,9 +39,14 @@ def capture_attendance(data: AttendanceCaptureRequest):
         # Bóc tách phần header base64 nếu có (data:image/jpeg;base64,...)
         img_str = data.image_base64
         if "," in img_str:
-            img_str = img_str.split(",")[1]
+            raw_base64 = img_str.split(",")[1]
+        else:
+            raw_base64 = img_str
 
-        image_bytes = base64.b64decode(img_str)
+        image_bytes = base64.b64decode(raw_base64)
+
+        # Chạy kiểm tra PPE trực tiếp trên ảnh chụp
+        ppe_res = ppe_detection_service.detect_base64(raw_base64, return_annotated=False)
 
         # Đảm bảo thư mục lưu ảnh tồn tại
         os.makedirs(settings.ATTENDANCE_IMAGE_PATH, exist_ok=True)
@@ -49,12 +60,19 @@ def capture_attendance(data: AttendanceCaptureRequest):
             f.write(image_bytes)
 
         action_display = "Vào ca" if action == "CHECK_IN" else "Ra ca"
+        ppe_msg = f" • Trạng thái: {ppe_res.get('status_message', 'Chưa xác định')}"
+
         return AttendanceCaptureResponse(
             success=True,
             action_type=action,
-            message=f"Đã ghi nhận ảnh {action_display} thành công!",
+            message=f"Đã ghi nhận ảnh {action_display} thành công!{ppe_msg}",
             timestamp=now.strftime("%d/%m/%Y %H:%M:%S"),
-            image_filename=filename
+            image_filename=filename,
+            ppe_pass=ppe_res.get("ppe_pass"),
+            ppe_status=ppe_res.get("status_message"),
+            helmet=ppe_res.get("helmet"),
+            safety_vest=ppe_res.get("safety_vest")
         )
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Lỗi lưu trữ ảnh chấm công: {str(e)}")
+

@@ -7,6 +7,7 @@ from backend.app.database import SessionLocal
 from backend.app.routers.auth import router as auth_router
 from backend.app.routers.attendance import router as attendance_router
 from backend.app.routers.workers import router as workers_router
+from backend.app.routers.ppe import router as ppe_router
 from backend.app.services.auth_service import auth_service
 
 
@@ -47,6 +48,8 @@ app.add_middleware(
 app.include_router(auth_router, prefix=settings.API_PREFIX)
 app.include_router(attendance_router, prefix=settings.API_PREFIX)
 app.include_router(workers_router, prefix=settings.API_PREFIX)
+app.include_router(ppe_router, prefix=settings.API_PREFIX)
+
 
 
 @app.get("/health", tags=["System"])
