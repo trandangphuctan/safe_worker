@@ -30,13 +30,19 @@ def login_admin(username: str, password: str) -> Tuple[bool, Optional[Dict[str, 
             data = response.json()
             return True, data, "Đăng nhập thành công!"
         elif response.status_code == 401:
-            detail = response.json().get("detail", "Tài khoản hoặc mật khẩu không chính xác.")
+            try:
+                detail = response.json().get("detail", "Tài khoản hoặc mật khẩu không chính xác.")
+            except Exception:
+                detail = "Tài khoản hoặc mật khẩu không chính xác."
             return False, None, detail
         else:
-            detail = response.json().get("detail", f"Lỗi hệ thống: {response.status_code}")
+            try:
+                detail = response.json().get("detail", f"Lỗi máy chủ (HTTP {response.status_code})")
+            except Exception:
+                detail = f"Lỗi máy chủ (HTTP {response.status_code}): Vui lòng kiểm tra MySQL và Backend logs."
             return False, None, detail
-    except requests.exceptions.RequestException as e:
-        return False, None, "Không thể kết nối đến máy chủ Backend. Vui lòng kiểm tra lại dịch vụ FastAPI."
+    except requests.exceptions.RequestException:
+        return False, None, "Không thể kết nối đến máy chủ Backend. Vui lòng đảm bảo FastAPI đang chạy (port 8000)."
 
 
 def get_current_admin_info(token: str) -> Tuple[bool, Optional[Dict[str, Any]], str]:

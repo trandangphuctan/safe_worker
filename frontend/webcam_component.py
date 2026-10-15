@@ -137,6 +137,24 @@ def render_webcam_component(
                 align-items: center;
                 gap: 6px;
             }}
+            .clock-badge {{
+                position: absolute;
+                top: 44px;
+                right: 12px;
+                background: rgba(15, 23, 42, 0.88);
+                border: 1px solid rgba(56, 189, 248, 0.4);
+                color: #f1f5f9;
+                font-size: 11px;
+                font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+                font-weight: 600;
+                padding: 4px 10px;
+                border-radius: 20px;
+                display: flex;
+                align-items: center;
+                gap: 6px;
+                letter-spacing: 0.3px;
+                box-shadow: 0 2px 6px rgba(0,0,0,0.3);
+            }}
             /* Banner PPE Status bar dưới đáy camera */
             .ppe-status-bar {{
                 position: absolute;
@@ -345,6 +363,9 @@ def render_webcam_component(
                 <div id="fpsBadge" class="fps-badge">
                     <span>⚡ 0 ms | 0 FPS</span>
                 </div>
+                <div id="clockBadge" class="clock-badge">
+                    <span>🕐 --:--:--</span>
+                </div>
                 
                 <!-- Thanh hiển thị trạng thái PPE -->
                 <div class="ppe-status-bar">
@@ -418,6 +439,7 @@ def render_webcam_component(
             const btnStop = document.getElementById("btnStop");
 
             const fpsBadge = document.getElementById("fpsBadge");
+            const clockBadge = document.getElementById("clockBadge");
             const ppePill = document.getElementById("ppePill");
             const tagHelmet = document.getElementById("tagHelmet");
             const tagVest = document.getElementById("tagVest");
@@ -458,8 +480,17 @@ def render_webcam_component(
                     video.srcObject = stream;
 
                     video.onloadedmetadata = () => {{
-                        detectionCanvas.width = video.videoWidth || 640;
-                        detectionCanvas.height = video.videoHeight || 480;
+                        const vW = video.videoWidth || 640;
+                        const vH = video.videoHeight || 480;
+                        detectionCanvas.width = vW;
+                        detectionCanvas.height = vH;
+
+                        // Căn chỉnh aspect-ratio container theo đúng camera (16:9 hoặc 4:3)
+                        // Giúp khung Bounding Box của YOLO khớp 100% vị trí thực tế trên cơ thể
+                        const container = document.querySelector(".camera-container");
+                        if (container && vW > 0 && vH > 0) {{
+                            container.style.aspectRatio = `${{vW}} / ${{vH}}`;
+                        }}
                     }};
 
                     offScreen.style.display = "none";
@@ -510,6 +541,10 @@ def render_webcam_component(
                         await performPPEDetection();
                     }} catch (e) {{
                         console.warn("PPE detect error:", e);
+                        ppePill.className = "ppe-pill ppe-pill-fail";
+                        ppePill.innerHTML = "<span>⚠️ Chưa bật Backend (port 8000)</span>";
+                        fpsBadge.textContent = "⚡ Mất kết nối API";
+                        detCtx.clearRect(0, 0, detectionCanvas.width, detectionCanvas.height);
                     }} finally {{
                         isDetecting = false;
                     }}
@@ -534,7 +569,13 @@ def render_webcam_component(
                     body: JSON.stringify({{ image_base64: dataUrl, return_annotated: false }})
                 }});
 
-                if (!res.ok) return;
+                if (!res.ok) {{
+                    ppePill.className = "ppe-pill ppe-pill-fail";
+                    ppePill.innerHTML = "<span>⚠️ Lỗi Backend (HTTP " + res.status + ")</span>";
+                    fpsBadge.textContent = "⚡ API Error";
+                    detCtx.clearRect(0, 0, detectionCanvas.width, detectionCanvas.height);
+                    return;
+                }}
                 const data = await res.json();
                 const totalTime = Math.round(performance.now() - startTime);
 
@@ -690,6 +731,22 @@ def render_webcam_component(
                     resultMsg.textContent = "⚠️ Không thể kết nối tới Backend. Ảnh đã chụp thành công trên máy khách.";
                 }}
             }}
+
+            // 5. Đồng hồ thời gian thực ở góc webcam
+            function updateWebcamClock() {{
+                const now = new Date();
+                const timeStr = now.toLocaleTimeString("vi-VN", {{
+                    hour12: false,
+                    hour: "2-digit",
+                    minute: "2-digit",
+                    second: "2-digit"
+                }});
+                if (clockBadge) {{
+                    clockBadge.innerHTML = "<span>🕐 " + timeStr + "</span>";
+                }}
+            }}
+            updateWebcamClock();
+            setInterval(updateWebcamClock, 1000);
         </script>
     </body>
     </html>

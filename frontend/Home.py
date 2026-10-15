@@ -19,9 +19,10 @@ except ModuleNotFoundError:
     from webcam_component import render_webcam_component
     from kiosk_header import render_kiosk_header
 
+_FAVICON_PATH = BASE_DIR / "assets" / "favicon.png"
 st.set_page_config(
     page_title="Safe Worker - Trạm Chấm Công & Giám Sát PPE",
-    page_icon="🛡️",
+    page_icon=str(_FAVICON_PATH) if _FAVICON_PATH.exists() else "🛡️",
     layout="wide"
 )
 

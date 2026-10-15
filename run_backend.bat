@@ -33,6 +33,21 @@ if not exist ".env" (
     )
 )
 
+echo Dang kiem tra dich vu MySQL...
+netstat -ano | findstr :3306 >nul
+if %ERRORLEVEL% neq 0 (
+    if exist "C:\xampp\mysql_start.bat" (
+        echo [THONG BAO] MySQL chua chay. Dang tu dong bat MySQL tu XAMPP...
+        start "" /min "C:\xampp\mysql_start.bat"
+        timeout /t 3 /nobreak >nul
+    ) else (
+        echo [CANH BAO] Khong tim thay MySQL tren port 3306!
+        echo Hay mo XAMPP/Laragon va bam Start MySQL truoc khi dang nhap admin.
+    )
+) else (
+    echo [OK] MySQL dang hoat dong tren port 3306.
+)
+
 echo.
 echo Dang khoi dong Backend tai: http://127.0.0.1:8000
 echo   - API Health: http://127.0.0.1:8000/health
@@ -40,6 +55,13 @@ echo   - Swagger UI: http://127.0.0.1:8000/docs
 echo.
 echo Nhan Ctrl+C de dung server.
 echo --------------------------------------------------------
+
+netstat -ano | findstr :8000 | findstr LISTENING >nul
+if %ERRORLEVEL% equ 0 (
+    echo [THONG BAO] Port 8000 dang bi chiem dung. Dang giai phong port 8000...
+    for /f "tokens=5" %%a in ('netstat -aon ^| findstr :8000 ^| findstr LISTENING') do taskkill /f /pid %%a >nul 2>&1
+    timeout /t 1 /nobreak >nul
+)
 
 python -m uvicorn backend.app.main:app --reload --host 127.0.0.1 --port 8000
 

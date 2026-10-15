@@ -41,11 +41,26 @@ except ModuleNotFoundError:
     )
 
 # ──────────────────────────────────────────────
-# PAGE CONFIG
+# ASSETS & PAGE CONFIG
 # ──────────────────────────────────────────────
+_ASSETS_DIR = PROJECT_ROOT / "frontend" / "assets"
+_FAVICON_PATH = _ASSETS_DIR / "favicon.png"
+_AVATAR_PATH = _ASSETS_DIR / "avatar_small.png"
+
+
+def _get_avatar_b64() -> str:
+    if _AVATAR_PATH.exists():
+        try:
+            with open(_AVATAR_PATH, "rb") as f:
+                return base64.b64encode(f.read()).decode("utf-8")
+        except Exception:
+            pass
+    return ""
+
+
 st.set_page_config(
     page_title="Quản trị - Safe Worker",
-    page_icon="🛡️",
+    page_icon=str(_FAVICON_PATH) if _FAVICON_PATH.exists() else "🛡️",
     layout="wide",
 )
 
@@ -88,9 +103,6 @@ st.markdown("""
 
     .section-title { font-size: 16px; font-weight: 700; color: #38bdf8; margin-bottom: 6px; }
     .hint-text     { font-size: 12px; color: #64748b; margin-top: 4px; }
-
-    /* Styling cho camera_input label */
-    [data-testid="stCameraInput"] label { font-size: 14px !important; font-weight: 600 !important; }
 </style>
 """, unsafe_allow_html=True)
 
@@ -101,13 +113,103 @@ st.markdown("""
 _defaults = {
     "admin_user": None,
     "admin_token": None,
-    "captured_photo_b64": None,   # base64 string của ảnh đã chụp (không có header)
-    "register_success": None,     # dict thông tin công nhân vừa đăng ký
-    "edit_worker_id": None,       # ID công nhân đang sửa
+    "captured_photo_b64": None,
+    "register_success": None,
+    "edit_worker_id": None,
+    "_session_restored": False,   # đánh dấu đã thử restore, tránh lặp vô hạn
+    "_logout_triggered": False,
 }
 for _k, _v in _defaults.items():
     if _k not in st.session_state:
         st.session_state[_k] = _v
+
+
+# ──────────────────────────────────────────────
+# AUTO-RESTORE SESSION TỪ COOKIE & LOCALSTORAGE
+# Khi người dùng reload (F5), session_state bị reset.
+# Hệ thống tự động đọc token từ Cookie (hoặc Query param / localStorage)
+# và khôi phục lại phiên làm việc mà không bắt đăng nhập lại.
+# ──────────────────────────────────────────────
+_cookie_token = None
+try:
+    if hasattr(st, "context") and hasattr(st.context, "cookies"):
+        _cookie_token = st.context.cookies.get("sw_admin_token")
+except Exception:
+    _cookie_token = None
+
+_qp = st.query_params
+_url_token = _qp.get("_tk", "")
+_candidate_token = _cookie_token or _url_token
+_token_invalid = False
+
+if not st.session_state.get("admin_user") and not st.session_state.get("_logout_triggered"):
+    if _candidate_token:
+        _ok, _admin_data, _msg = get_current_admin_info(_candidate_token)
+        if _ok and _admin_data:
+            st.session_state["admin_token"] = _candidate_token
+            st.session_state["admin_user"] = _admin_data
+            if "_tk" in st.query_params:
+                st.query_params.clear()
+                st.rerun()
+        elif "hết hạn" in _msg.lower() or "xác thực" in _msg.lower():
+            _token_invalid = True
+
+# Fallback: Nếu chưa restore được và chưa đăng nhập, dùng JS đọc localStorage
+if (
+    not st.session_state.get("admin_user")
+    and not _candidate_token
+    and not st.session_state.get("_session_restored")
+    and not st.session_state.get("_logout_triggered")
+):
+    st.session_state["_session_restored"] = True
+    components.html("""
+    <script>
+    (function() {
+        try {
+            let tk = localStorage.getItem('sw_admin_token');
+            if (!tk && window.parent) {
+                try { tk = window.parent.localStorage.getItem('sw_admin_token'); } catch(e){}
+            }
+            if (tk) {
+                document.cookie = "sw_admin_token=" + encodeURIComponent(tk) + "; path=/; max-age=86400; SameSite=Lax";
+                if (window.parent) {
+                    try { window.parent.document.cookie = "sw_admin_token=" + encodeURIComponent(tk) + "; path=/; max-age=86400; SameSite=Lax"; } catch(e){}
+                }
+                const url = new URL(window.parent.location.href);
+                if (!url.searchParams.get('_tk')) {
+                    url.searchParams.set('_tk', tk);
+                    window.parent.location.replace(url.toString());
+                }
+            }
+        } catch(e) {
+            console.error("Auto-restore error:", e);
+        }
+    })();
+    </script>
+    """, height=0)
+
+# Dọn dẹp token nếu hết hạn hoặc người dùng vừa bấm đăng xuất
+if _token_invalid or st.session_state.get("_logout_triggered"):
+    st.session_state["_logout_triggered"] = False
+    components.html("""
+    <script>
+    (function() {
+        try {
+            document.cookie = "sw_admin_token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 UTC; SameSite=Lax";
+            if (window.parent) {
+                try { window.parent.document.cookie = "sw_admin_token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 UTC; SameSite=Lax"; } catch(e){}
+                try { window.parent.localStorage.removeItem('sw_admin_token'); } catch(e){}
+            }
+            localStorage.removeItem('sw_admin_token');
+            const url = new URL(window.parent.location.href);
+            if (url.searchParams.has('_tk')) {
+                url.searchParams.delete('_tk');
+                window.parent.location.replace(url.pathname);
+            }
+        } catch(e) {}
+    })();
+    </script>
+    """, height=0)
 
 
 # ──────────────────────────────────────────────
@@ -117,6 +219,8 @@ def do_logout():
     for k in ["admin_user", "admin_token", "captured_photo_b64",
               "register_success", "edit_worker_id"]:
         st.session_state[k] = None
+    st.session_state["_session_restored"] = True
+    st.session_state["_logout_triggered"] = True
     st.rerun()
 
 
@@ -356,10 +460,17 @@ def render_login_page():
     col1, col2, col3 = st.columns([1, 2, 1])
     with col2:
         st.markdown("<div style='margin-top:40px'></div>", unsafe_allow_html=True)
-        st.markdown("""
+        avatar_b64 = _get_avatar_b64()
+        logo_html = (
+            f"<img src='data:image/png;base64,{avatar_b64}' alt='Safe Worker Logo' "
+            f"style='width:84px; height:84px; border-radius:50%; background:#ffffff; padding:2px; "
+            f"box-shadow:0 6px 20px rgba(0,0,0,0.4); margin-bottom:12px; object-fit:contain;' />"
+            if avatar_b64 else "<div style='font-size:48px;'>🔐</div>"
+        )
+        st.markdown(f"""
         <div style='text-align:center; margin-bottom:24px;'>
-            <div style='font-size:48px;'>🔐</div>
-            <h2 style='margin:8px 0 4px 0;'>Đăng nhập Quản trị</h2>
+            {logo_html}
+            <h2 style='margin:4px 0 4px 0;'>Đăng nhập Quản trị</h2>
             <p style='color:#94a3b8; font-size:14px;'>Hệ thống quản lý Safe Worker</p>
         </div>
         """, unsafe_allow_html=True)
@@ -370,7 +481,7 @@ def render_login_page():
             st.info("💡 Khởi chạy backend: `uvicorn backend.app.main:app --reload`")
 
         with st.form("login_form", clear_on_submit=False):
-            username = st.text_input("Tên đăng nhập", placeholder="admin",
+            username = st.text_input("Tên đăng nhập", placeholder="Nhập tên đăng nhập",
                                      autocomplete="username")
             password = st.text_input("Mật khẩu", type="password",
                                      placeholder="••••••••", autocomplete="current-password")
@@ -385,13 +496,13 @@ def render_login_page():
                         if ok and data:
                             st.session_state["admin_token"] = data.get("access_token")
                             st.session_state["admin_user"] = data.get("admin")
+                            st.session_state["_session_restored"] = True
+                            st.session_state["_logout_triggered"] = False
                             st.success(f"✅ Chào mừng {data['admin']['full_name']}!")
                             st.rerun()
                         else:
                             st.error(f"❌ {msg}")
 
-        with st.expander("ℹ️ Tài khoản mặc định"):
-            st.markdown("- **Username:** `admin`\n- **Password:** `admin123`")
         st.divider()
         st.page_link("Home.py", label="← Quay lại màn hình chấm công", icon="🏠")
 
@@ -457,30 +568,15 @@ def render_tab_register():
 
             st.markdown('<div class="hint-text">⬆️ Webcam HTML5/WebRTC — Bật camera và bấm "Chụp ảnh"</div>',
                         unsafe_allow_html=True)
-            st.divider()
 
-            # st.camera_input là cơ chế đọc ảnh thực tế về Python
-            st.markdown("**📸 Xác nhận chụp ảnh (bấm nút camera bên dưới):**")
-            cam_photo = st.camera_input(
-                "Chụp ảnh xác nhận để đăng ký",
-                key="cam_register_input",
-                help="Bấm vào nút camera tròn để chụp ảnh khuôn mặt",
-                label_visibility="collapsed"
-            )
+            cam_photo = None  # st.camera_input đã tắt — dùng webcam HTML5 bên trên
 
             if cam_photo is not None:
                 photo_bytes = cam_photo.getvalue()
                 st.session_state["captured_photo_b64"] = base64.b64encode(photo_bytes).decode("utf-8")
                 st.rerun()
 
-        st.markdown("""
-        <div style="background:#0f172a; border:1px solid #334155; border-radius:8px; padding:12px; margin-top:10px;">
-            <div style="font-size:12px; color:#64748b; line-height:1.7;">
-                <div>📌 <strong style="color:#94a3b8;">Phase 1 (Hiện tại):</strong> Lưu ảnh + thông tin</div>
-                <div>🔜 <strong style="color:#94a3b8;">Phase 2 (Sắp tới):</strong> YOLOv11 → MiniFASNet → ArcFace</div>
-            </div>
-        </div>
-        """, unsafe_allow_html=True)
+
 
     # ════════════════════════════════════
     # CỘT PHẢI: FORM THÔNG TIN
@@ -621,25 +717,24 @@ def render_tab_register():
 def render_tab_workers():
     st.subheader("👥 Danh sách công nhân")
 
-    # Header controls
-    hdr1, hdr2, hdr3 = st.columns([3, 1, 1])
-    with hdr2:
+    # ── Controls bar ──
+    ctrl1, ctrl2, ctrl3 = st.columns([3, 1, 1])
+    with ctrl3:
         if st.button("🔄 Làm mới", key="refresh_workers", use_container_width=True):
             st.rerun()
-    with hdr3:
-        search_kw = st.text_input("🔍", placeholder="Tìm kiếm...",
+    with ctrl2:
+        search_kw = st.text_input("🔍 Tìm kiếm", placeholder="Mã / Tên / Bộ phận...",
                                    label_visibility="collapsed", key="search_workers")
 
-    # Lấy dữ liệu
+    # ── Fetch data ──
     list_ok, list_data, list_msg = get_workers_list(limit=200)
     if not list_ok:
         st.error(f"⚠️ {list_msg}")
         return
 
     workers = list_data.get("data", []) if list_data else []
-    total = list_data.get("total", 0) if list_data else 0
+    total   = list_data.get("total", 0) if list_data else 0
 
-    # Filter search
     if search_kw:
         kw = search_kw.lower()
         workers = [w for w in workers if
@@ -647,87 +742,134 @@ def render_tab_workers():
                    kw in w.get("full_name", "").lower() or
                    kw in (w.get("department") or "").lower()]
 
-    st.info(f"📊 Tổng: **{total}** công nhân" +
-            (f" · Hiển thị: **{len(workers)}** kết quả tìm kiếm" if search_kw else ""))
+    st.info(
+        f"📊 Tổng: **{total}** công nhân" +
+        (f" · Hiển thị: **{len(workers)}** kết quả" if search_kw else "")
+    )
 
     if not workers:
         st.markdown("""
-        <div style="text-align:center; padding:40px; color:#64748b;">
-            <div style="font-size:48px; margin-bottom:12px;">📭</div>
+        <div style="text-align:center; padding:48px; color:#64748b;">
+            <div style="font-size:52px; margin-bottom:12px;">📭</div>
             <div style="font-size:16px;">Chưa có công nhân nào được đăng ký.</div>
-            <div style="font-size:13px; margin-top:6px;">Chuyển sang tab <strong>Đăng ký công nhân</strong> để bắt đầu.</div>
+            <div style="font-size:13px; margin-top:6px;">
+                Chuyển sang tab <strong>Đăng ký công nhân</strong> để bắt đầu.
+            </div>
         </div>
         """, unsafe_allow_html=True)
         return
 
-    # Header bảng
-    hd = st.columns([1, 2, 2, 2, 2, 1])
-    for col, label in zip(hd, ["Ảnh", "Mã / Tên", "Bộ phận / Chức vụ", "Ngày sinh / SĐT", "Trạng thái / Ngày ĐK", "Thao tác"]):
-        col.markdown(f"<small style='color:#64748b;font-weight:700;'>{label}</small>", unsafe_allow_html=True)
-    st.divider()
+    # ── Column widths: Ảnh | Mã | Họ tên | Bộ phận | Chức vụ | Ngày sinh | SĐT | Trạng thái | Ngày ĐK | Thao tác
+    COL_W = [0.7, 1.2, 2, 1.5, 1.5, 1.2, 1.2, 1.3, 1.1, 0.8]
+    HEADERS = ["Ảnh", "Mã CN", "Họ và tên", "Bộ phận", "Chức vụ",
+               "Ngày sinh", "SĐT", "Trạng thái", "Ngày ĐK", ""]
 
+    # ── Header row ──
+    hd_cols = st.columns(COL_W)
+    for col, lbl in zip(hd_cols, HEADERS):
+        col.markdown(
+            f"<span style='font-size:12px; font-weight:700; color:#64748b; "
+            f"text-transform:uppercase; letter-spacing:.5px;'>{lbl}</span>",
+            unsafe_allow_html=True
+        )
+    st.markdown("<hr style='margin:4px 0 8px 0; border-color:#1e293b;'>", unsafe_allow_html=True)
+
+    # ── Data rows ──
     for w in workers:
         wid = w["id"]
-        cols = st.columns([1, 2, 2, 2, 2, 1])
+        row = st.columns(COL_W)
 
-        # Cột ảnh
-        with cols[0]:
+        # Ảnh
+        with row[0]:
             face_img = w.get("face_image")
             if face_img:
                 img_path = PROJECT_ROOT / face_img
                 if img_path.exists():
-                    st.image(str(img_path), width=65)
-                    continue_next = False
+                    st.image(str(img_path), width=52)
                 else:
-                    st.markdown('<div style="font-size:36px; text-align:center;">👤</div>',
+                    st.markdown('<div style="font-size:32px;text-align:center;">👤</div>',
                                 unsafe_allow_html=True)
             else:
-                st.markdown('<div style="font-size:36px; text-align:center;">👤</div>',
+                st.markdown('<div style="font-size:32px;text-align:center;">👤</div>',
                             unsafe_allow_html=True)
 
-        # Cột mã / tên
-        with cols[1]:
-            st.markdown(f"`{w.get('worker_code', '')}`")
-            st.markdown(f"**{w.get('full_name', '')}**")
+        # Mã CN
+        with row[1]:
+            st.markdown(f"`{w.get('worker_code','')}`")
 
-        # Cột bộ phận / chức vụ
-        with cols[2]:
+        # Họ và tên
+        with row[2]:
+            st.markdown(f"**{w.get('full_name','')}**")
+
+        # Bộ phận
+        with row[3]:
             st.markdown(w.get("department") or "—")
-            st.markdown(f"<small style='color:#94a3b8;'>{w.get('position') or '—'}</small>",
-                        unsafe_allow_html=True)
 
-        # Cột ngày sinh / SĐT
-        with cols[3]:
-            st.markdown(fmt_date(w.get("date_of_birth")))
-            st.markdown(f"<small style='color:#94a3b8;'>{w.get('phone') or '—'}</small>",
-                        unsafe_allow_html=True)
+        # Chức vụ
+        with row[4]:
+            pos = w.get("position") or "—"
+            st.markdown(
+                f"<span style='color:#94a3b8; font-size:13px;'>{pos}</span>",
+                unsafe_allow_html=True
+            )
 
-        # Cột trạng thái / ngày ĐK
-        with cols[4]:
-            st.markdown(status_badge(w.get("status", "")), unsafe_allow_html=True)
+        # Ngày sinh
+        with row[5]:
+            st.markdown(
+                f"<span style='font-size:13px;'>{fmt_date(w.get('date_of_birth'))}</span>",
+                unsafe_allow_html=True
+            )
+
+        # SĐT
+        with row[6]:
+            phone = w.get("phone") or "—"
+            st.markdown(
+                f"<span style='font-size:13px;'>{phone}</span>",
+                unsafe_allow_html=True
+            )
+
+        # Trạng thái
+        with row[7]:
+            _status_map = {
+                "ACTIVE":    "🟢 Đang làm việc",
+                "INACTIVE":  "⚪ Đã nghỉ",
+                "SUSPENDED": "🔴 Tạm ngưng",
+            }
+            st.markdown(_status_map.get(w.get("status", ""), w.get("status", "—")))
+
+        # Ngày ĐK
+        with row[8]:
             created = w.get("created_at", "")
             if created:
                 try:
                     dt = datetime.fromisoformat(created.replace("Z", "+00:00"))
-                    st.markdown(f"<small style='color:#64748b;'>ĐK: {dt.strftime('%d/%m/%Y')}</small>",
-                                unsafe_allow_html=True)
+                    st.markdown(
+                        f"<span style='font-size:12px; color:#64748b;'>{dt.strftime('%d/%m/%Y')}</span>",
+                        unsafe_allow_html=True
+                    )
                 except Exception:
-                    st.markdown(f"<small style='color:#64748b;'>{created[:10]}</small>",
-                                unsafe_allow_html=True)
+                    st.markdown(
+                        f"<span style='font-size:12px; color:#64748b;'>{created[:10]}</span>",
+                        unsafe_allow_html=True
+                    )
+            else:
+                st.markdown("—")
 
-        # Cột thao tác
-        with cols[5]:
-            if st.button("🔍", key=f"view_{wid}", help="Xem chi tiết"):
+        # Thao tác
+        with row[9]:
+            if st.button("🔍", key=f"view_{wid}", help="Xem / Sửa chi tiết"):
                 st.session_state[f"expand_{wid}"] = not st.session_state.get(f"expand_{wid}", False)
                 st.rerun()
-            if st.button("🗑️", key=f"del_{wid}", help="Xóa"):
+            if st.button("🗑️", key=f"del_{wid}", help="Xóa công nhân"):
                 st.session_state[f"del_confirm_{wid}"] = True
                 st.rerun()
 
         # ── Xác nhận xóa ──
         if st.session_state.get(f"del_confirm_{wid}"):
-            st.warning(f"⚠️ Xóa công nhân **{w['worker_code']} - {w['full_name']}**? Không thể hoàn tác!")
-            dc1, dc2, _ = st.columns([1, 1, 2])
+            st.warning(
+                f"⚠️ Bạn có chắc muốn xóa **{w['worker_code']} - {w['full_name']}**? Không thể hoàn tác!"
+            )
+            dc1, dc2, _ = st.columns([1, 1, 3])
             with dc1:
                 if st.button("✅ Xác nhận xóa", key=f"del_yes_{wid}", type="primary"):
                     del_ok, _, del_msg = delete_worker(wid)
@@ -744,8 +886,10 @@ def render_tab_workers():
 
         # ── Chi tiết / Sửa ──
         if st.session_state.get(f"expand_{wid}"):
-            with st.expander(f"📋 Chi tiết & Chỉnh sửa: {w['worker_code']} — {w['full_name']}",
-                             expanded=True):
+            with st.expander(
+                f"📋 Chi tiết & Chỉnh sửa: {w['worker_code']} — {w['full_name']}",
+                expanded=True
+            ):
                 det_ok, det, _ = get_worker_detail(wid)
                 if not det_ok or not det:
                     st.error("Không thể tải thông tin công nhân.")
@@ -765,7 +909,8 @@ def render_tab_workers():
                                                   format="DD/MM/YYYY", key=f"e_dob_{wid}")
                             e_gender = st.selectbox("Giới tính",
                                                     options=["", "Nam", "Nữ", "Khác"],
-                                                    index=["", "Nam", "Nữ", "Khác"].index(det.get("gender") or ""),
+                                                    index=["", "Nam", "Nữ", "Khác"].index(
+                                                        det.get("gender") or ""),
                                                     key=f"e_gender_{wid}")
                         with ec2:
                             e_phone = st.text_input("Số điện thoại", value=det.get("phone") or "",
@@ -791,7 +936,6 @@ def render_tab_workers():
                                                     }.get(x, x),
                                                     key=f"e_status_{wid}")
 
-                        # Hiển thị ảnh hiện tại
                         face_path = det.get("face_image")
                         if face_path:
                             full_img_path = PROJECT_ROOT / face_path
@@ -818,14 +962,14 @@ def render_tab_workers():
                                     st.error(f"❌ {ue}")
                             else:
                                 upd_payload = {
-                                    "full_name": e_name.strip(),
+                                    "full_name":    e_name.strip(),
                                     "date_of_birth": str(e_dob) if e_dob else None,
-                                    "gender": e_gender if e_gender else None,
-                                    "phone": e_phone.strip() if e_phone else None,
-                                    "department": e_dept.strip(),
-                                    "position": e_pos.strip() if e_pos else None,
-                                    "hire_date": str(e_hire) if e_hire else None,
-                                    "status": e_status,
+                                    "gender":       e_gender if e_gender else None,
+                                    "phone":        e_phone.strip() if e_phone else None,
+                                    "department":   e_dept.strip(),
+                                    "position":     e_pos.strip() if e_pos else None,
+                                    "hire_date":    str(e_hire) if e_hire else None,
+                                    "status":       e_status,
                                 }
                                 upd_ok, _, upd_msg = update_worker(wid, upd_payload)
                                 if upd_ok:
@@ -839,11 +983,13 @@ def render_tab_workers():
                             st.session_state.pop(f"expand_{wid}", None)
                             st.rerun()
 
-        st.divider()
+        st.markdown("<hr style='margin:2px 0; border-color:#1e293b;'>", unsafe_allow_html=True)
+
 
 
 # ──────────────────────────────────────────────
 # TAB: TỔNG QUAN
+
 # ──────────────────────────────────────────────
 def render_tab_overview(worker_count: int):
     st.subheader("📊 Tổng quan hệ thống")
@@ -954,15 +1100,46 @@ if not st.session_state["admin_user"]:
 else:
     admin = st.session_state["admin_user"]
 
+    # Đồng bộ lưu token vào Cookie & localStorage để F5 / reload trang không bị bắt đăng nhập lại
+    _curr_token = st.session_state.get("admin_token", "")
+    if _curr_token:
+        components.html(f"""
+        <script>
+        (function() {{
+            try {{
+                const tk = "{_curr_token}";
+                document.cookie = "sw_admin_token=" + encodeURIComponent(tk) + "; path=/; max-age=86400; SameSite=Lax";
+                if (window.parent) {{
+                    try {{ window.parent.document.cookie = "sw_admin_token=" + encodeURIComponent(tk) + "; path=/; max-age=86400; SameSite=Lax"; }} catch(e){{}}
+                    try {{ window.parent.localStorage.setItem('sw_admin_token', tk); }} catch(e){{}}
+                }}
+                localStorage.setItem('sw_admin_token', tk);
+            }} catch(e) {{
+                console.error("Token sync error:", e);
+            }}
+        }})();
+        </script>
+        """, height=0)
+
     # Header
     now_str = datetime.now().strftime("%d/%m/%Y %H:%M")
+    avatar_b64 = _get_avatar_b64()
+    logo_header_html = (
+        f"<img src='data:image/png;base64,{avatar_b64}' alt='Logo' "
+        f"style='width:52px; height:52px; border-radius:50%; background:#ffffff; padding:2px; "
+        f"box-shadow:0 4px 14px rgba(0,0,0,0.3); flex-shrink:0; object-fit:contain;' />"
+        if avatar_b64 else ""
+    )
     st.markdown(f"""
     <div class="admin-header">
         <div style="display:flex; justify-content:space-between; align-items:center;">
-            <div>
-                <h1>🛡️ Quản trị Safe Worker</h1>
-                <p>Xin chào, <strong>{admin.get('full_name','')}</strong>
-                   (@{admin.get('username','')}) &nbsp;·&nbsp; {now_str}</p>
+            <div style="display:flex; align-items:center; gap:16px;">
+                {logo_header_html}
+                <div>
+                    <h1>Quản trị Safe Worker</h1>
+                    <p>Xin chào, <strong>{admin.get('full_name','')}</strong>
+                       (@{admin.get('username','')}) &nbsp;·&nbsp; {now_str}</p>
+                </div>
             </div>
         </div>
     </div>
@@ -970,7 +1147,9 @@ else:
 
     # Nút đăng xuất trên sidebar
     with st.sidebar:
-        st.markdown("### 🛡️ Safe Worker Admin")
+        if _AVATAR_PATH.exists():
+            st.image(str(_AVATAR_PATH), width=68)
+        st.markdown("### Safe Worker Admin")
         st.markdown(f"👤 **{admin.get('full_name', '')}**")
         st.markdown(f"<small>@{admin.get('username', '')}</small>", unsafe_allow_html=True)
         st.divider()

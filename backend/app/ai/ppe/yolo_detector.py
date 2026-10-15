@@ -38,14 +38,14 @@ CLASS_COLORS = {
     "default": (200, 200, 200)
 }
 
-# Ngưỡng tin cậy tối thiểu cho từng class để tránh nhận diện sai (đặc biệt là helmet)
+# Ngưỡng tin cậy tối thiểu cho từng class để cân bằng độ nhạy và độ chính xác
 CLASS_THRESHOLDS = {
-    "helmet": 0.60,       # Mũ bảo hộ cần tự tin >= 60% mới công nhận
-    "no_helmet": 0.40,    # Cảnh báo không mũ chỉ cần >= 40% để đảm bảo an toàn
-    "safety_vest": 0.50,  # Áo bảo hộ
+    "helmet": 0.45,       # Mũ bảo hộ
+    "no_helmet": 0.40,    # Cảnh báo không mũ
+    "safety_vest": 0.45,  # Áo bảo hộ
     "no_vest": 0.40,      # Cảnh báo không áo
-    "person": 0.35,       # Người
-    "default": 0.40
+    "person": 0.30,       # Người (đặc biệt khi ngồi gần webcam)
+    "default": 0.35
 }
 
 
@@ -132,7 +132,8 @@ class PPEDetector:
 
 
         try:
-            results = self.model(image, conf=self.confidence_threshold, verbose=False)
+            min_infer_conf = min(0.25, self.confidence_threshold, *CLASS_THRESHOLDS.values())
+            results = self.model(image, conf=min_infer_conf, verbose=False)
             if not results or len(results) == 0:
                 return []
 
@@ -150,10 +151,13 @@ class PPEDetector:
                 raw_class_name = self.class_names.get(cls_id, f"class_{cls_id}")
                 normalized_name = self._normalize_class_name(raw_class_name)
 
-                # Lọc bỏ nhiễu: box bao phủ gần như 100% toàn bộ khung hình (trừ person)
+                # Lọc bỏ nhiễu: box bao phủ quá lớn khung hình đối với mũ / áo (trừ person)
                 img_h, img_w = image.shape[:2]
                 box_area = (xyxy[2] - xyxy[0]) * (xyxy[3] - xyxy[1])
-                frame_area = img_w * img_h
+                frame_area = max(img_w * img_h, 1)
+                if normalized_name != "person" and (box_area / frame_area) > 0.45:
+                    continue
+
                 # Lọc theo ngưỡng confidence riêng cho từng class (ngăn false positive cho helmet/vest)
                 min_conf = CLASS_THRESHOLDS.get(normalized_name, self.confidence_threshold)
                 if conf < min_conf:
@@ -285,8 +289,9 @@ class PPEDetector:
                     best_pos = max(positive_helmets, key=lambda x: x["confidence"])
                     best_neg = max(negative_helmets, key=lambda x: x["confidence"])
                     # Để được xem là ĐÃ ĐỘI MŨ khi có cả cảnh báo no_helmet:
-                    # helmet phải đạt ít nhất 60% VÀ vượt hơn hẳn no_helmet ít nhất 0.10 (10%)
-                    if best_pos["confidence"] >= 0.60 and best_pos["confidence"] > (best_neg["confidence"] + 0.10):
+                    # helmet phải đạt ít nhất ngưỡng yêu cầu và không kém no_helmet
+                    min_helmet_conf = CLASS_THRESHOLDS.get("helmet", 0.45)
+                    if best_pos["confidence"] >= min_helmet_conf and best_pos["confidence"] > (best_neg["confidence"] + 0.05):
                         best_helmet = best_pos
                     else:
                         best_helmet = best_neg
@@ -317,8 +322,9 @@ class PPEDetector:
                 if positive_vests and negative_vests:
                     best_pos = max(positive_vests, key=lambda x: x["confidence"])
                     best_neg = max(negative_vests, key=lambda x: x["confidence"])
-                    # Tương tự: vest phải >= 55% và cao hơn no_vest ít nhất 0.05
-                    if best_pos["confidence"] >= 0.55 and best_pos["confidence"] > (best_neg["confidence"] + 0.05):
+                    # Tương tự: vest phải đạt ngưỡng và không kém no_vest
+                    min_vest_conf = CLASS_THRESHOLDS.get("safety_vest", 0.45)
+                    if best_pos["confidence"] >= min_vest_conf and best_pos["confidence"] > (best_neg["confidence"] + 0.05):
                         best_vest = best_pos
                     else:
                         best_vest = best_neg

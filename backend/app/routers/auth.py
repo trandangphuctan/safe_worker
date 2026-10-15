@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from backend.app.database import get_db
@@ -22,14 +22,22 @@ def login(
     db: Session = Depends(get_db)
 ):
     """Xác thực tài khoản quản trị viên và cấp Bearer Token truy cập hệ thống."""
-    admin, token = auth_service.authenticate_admin(db=db, login_data=login_data)
-    return LoginResponse(
-        success=True,
-        message="Đăng nhập thành công",
-        access_token=token,
-        token_type="bearer",
-        admin=AdminResponse.model_validate(admin)
-    )
+    try:
+        admin, token = auth_service.authenticate_admin(db=db, login_data=login_data)
+        return LoginResponse(
+            success=True,
+            message="Đăng nhập thành công",
+            access_token=token,
+            token_type="bearer",
+            admin=AdminResponse.model_validate(admin)
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Lỗi cơ sở dữ liệu MySQL: Hãy kiểm tra MySQL đã được bật chưa ({str(e)})"
+        )
 
 
 @router.get("/me", response_model=AdminResponse, summary="Thông tin quản trị viên hiện tại")
