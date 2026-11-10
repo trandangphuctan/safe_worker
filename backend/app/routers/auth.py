@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from backend.app.database import get_db
@@ -7,6 +7,7 @@ from backend.app.schemas.admin import (
     AdminLoginRequest,
     LoginResponse,
     AdminResponse,
+    ChangePasswordRequest,
 )
 from backend.app.services.auth_service import (
     auth_service,
@@ -46,6 +47,52 @@ def get_me(
 ):
     """Lấy thông tin tài khoản quản trị viên đang đăng nhập thông qua Bearer Token."""
     return AdminResponse.model_validate(current_admin)
+
+
+@router.put("/change-password", summary="Đổi mật khẩu quản trị viên")
+def change_password(
+    data: ChangePasswordRequest,
+    current_admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    """
+    Đổi mật khẩu tài khoản admin đang đăng nhập.
+
+    Yêu cầu:
+    - Nhập đúng mật khẩu hiện tại.
+    - Mật khẩu mới tối thiểu 6 ký tự.
+    - Xác nhận mật khẩu mới phải khớp.
+    """
+    # Kiểm tra mật khẩu mới và xác nhận khớp nhau
+    if data.new_password != data.confirm_password:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Mật khẩu mới và xác nhận mật khẩu không khớp."
+        )
+
+    # Kiểm tra mật khẩu hiện tại
+    if not auth_service.verify_password(data.old_password, current_admin.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Mật khẩu hiện tại không đúng."
+        )
+
+    # Không cho phép đặt lại mật khẩu giống mật khẩu cũ
+    if data.new_password == data.old_password:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Mật khẩu mới không được trùng với mật khẩu hiện tại."
+        )
+
+    # Cập nhật mật khẩu
+    new_hash = auth_service.hash_password(data.new_password)
+    current_admin.password_hash = new_hash
+    db.commit()
+
+    return {
+        "success": True,
+        "message": "Đổi mật khẩu thành công. Vui lòng đăng nhập lại."
+    }
 
 
 @router.post("/logout", summary="Đăng xuất quản trị viên")

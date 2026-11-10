@@ -27,7 +27,3 @@ class Worker(Base):
     # Relationships
     face_embeddings = relationship("FaceEmbedding", back_populates="worker", cascade="all, delete-orphan")
     attendances = relationship("Attendance", back_populates="worker", cascade="all, delete-orphan")
-
-    # Relationships
-    face_embeddings = relationship("FaceEmbedding", back_populates="worker", cascade="all, delete-orphan")
-    attendances = relationship("Attendance", back_populates="worker", cascade="all, delete-orphan")

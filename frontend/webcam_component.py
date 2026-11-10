@@ -188,6 +188,11 @@ def render_webcam_component(
                 border: 1px solid #ef4444;
                 color: #f87171;
             }}
+            .ppe-pill-unknown {{
+                background-color: rgba(245, 158, 11, 0.25);
+                border: 1px solid #f59e0b;
+                color: #fbbf24;
+            }}
             .ppe-pill-none {{
                 background-color: rgba(100, 116, 139, 0.25);
                 border: 1px solid #64748b;
@@ -215,6 +220,11 @@ def render_webcam_component(
                 background: rgba(239, 68, 68, 0.2);
                 border: 1px solid #ef4444;
                 color: #fca5a5;
+            }}
+            .ppe-tag-unknown {{
+                background: rgba(245, 158, 11, 0.2);
+                border: 1px solid #f59e0b;
+                color: #fcd34d;
             }}
             .flash-effect {{
                 position: absolute;
@@ -487,9 +497,11 @@ def render_webcam_component(
 
                         // Căn chỉnh aspect-ratio container theo đúng camera (16:9 hoặc 4:3)
                         // Giúp khung Bounding Box của YOLO khớp 100% vị trí thực tế trên cơ thể
-                        const container = document.querySelector(".camera-container");
-                        if (container && vW > 0 && vH > 0) {{
-                            container.style.aspectRatio = `${{vW}} / ${{vH}}`;
+                        if (typeof document.querySelector === "function") {{
+                            const container = document.querySelector(".camera-container");
+                            if (container && vW > 0 && vH > 0) {{
+                                container.style.aspectRatio = `${{vW}} / ${{vH}}`;
+                            }}
                         }}
                     }};
 
@@ -590,31 +602,45 @@ def render_webcam_component(
             }}
 
             function updatePPEStatusUI(data) {{
-                if (data.status === "PASS") {{
+                const ovStatus = data.overall_status || data.status;
+                if (ovStatus === "PASS") {{
                     ppePill.className = "ppe-pill ppe-pill-pass";
                     ppePill.innerHTML = "<span>🛡️ PPE: ĐẠT</span>";
-                }} else if (data.status === "FAIL") {{
+                }} else if (ovStatus === "FAIL") {{
                     ppePill.className = "ppe-pill ppe-pill-fail";
                     ppePill.innerHTML = "<span>⚠️ PPE: KHÔNG ĐẠT</span>";
+                }} else if (ovStatus === "UNKNOWN" && data.workers_count > 0) {{
+                    ppePill.className = "ppe-pill ppe-pill-unknown";
+                    ppePill.innerHTML = "<span>⚠️ " + (data.status_message || "Chưa xác định") + "</span>";
                 }} else {{
                     ppePill.className = "ppe-pill ppe-pill-none";
                     ppePill.innerHTML = "<span>👤 " + (data.status_message || "Không phát hiện công nhân") + "</span>";
                 }}
 
-                if (data.helmet) {{
+                // Trạng thái Mũ (Helmet)
+                const hStatus = data.helmet_status;
+                if (hStatus === "COMPLIANT" || (data.helmet && !hStatus)) {{
                     tagHelmet.className = "ppe-tag ppe-tag-ok";
                     iconHelmet.textContent = "✅";
-                }} else {{
+                }} else if (hStatus === "NON_COMPLIANT" || (data.helmet === false && hStatus === "NON_COMPLIANT")) {{
                     tagHelmet.className = "ppe-tag ppe-tag-miss";
                     iconHelmet.textContent = "❌";
+                }} else {{
+                    tagHelmet.className = "ppe-tag ppe-tag-unknown";
+                    iconHelmet.textContent = "❓";
                 }}
 
-                if (data.safety_vest) {{
+                // Trạng thái Áo (Safety Vest)
+                const vStatus = data.vest_status;
+                if (vStatus === "COMPLIANT" || (data.safety_vest && !vStatus)) {{
                     tagVest.className = "ppe-tag ppe-tag-ok";
                     iconVest.textContent = "✅";
-                }} else {{
+                }} else if (vStatus === "NON_COMPLIANT" || (data.safety_vest === false && vStatus === "NON_COMPLIANT")) {{
                     tagVest.className = "ppe-tag ppe-tag-miss";
                     iconVest.textContent = "❌";
+                }} else {{
+                    tagVest.className = "ppe-tag ppe-tag-unknown";
+                    iconVest.textContent = "❓";
                 }}
             }}
 
@@ -723,7 +749,11 @@ def render_webcam_component(
 
                     if (response.ok) {{
                         const resData = await response.json();
-                        resultMsg.innerHTML = "✅ " + resData.message + "<br><span style='font-size: 11px; color: #94a3b8;'>Đã lưu: " + resData.image_filename + "</span>";
+                        if (resData.success) {{
+                            resultMsg.innerHTML = "✅ " + resData.message + "<br><span style='font-size: 11px; color: #94a3b8;'>Đã lưu: " + resData.image_filename + "</span>";
+                        }} else {{
+                            resultMsg.innerHTML = "<span style='color: #f87171; font-weight: 700;'>⛔ " + resData.message + "</span><br><span style='font-size: 11px; color: #94a3b8;'>Snapshot: " + resData.image_filename + "</span>";
+                        }}
                     }} else {{
                         resultMsg.textContent = "⚠️ Đã chụp ảnh nhưng không thể lưu lên máy chủ (Mã: " + response.status + ")";
                     }}
@@ -746,7 +776,6 @@ def render_webcam_component(
                 }}
             }}
             updateWebcamClock();
-            setInterval(updateWebcamClock, 1000);
         </script>
     </body>
     </html>

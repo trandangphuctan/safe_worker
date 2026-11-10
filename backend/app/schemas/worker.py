@@ -10,7 +10,7 @@ class WorkerCreateRequest(BaseModel):
     date_of_birth: Optional[date] = Field(None, description="Ngày sinh")
     gender: Optional[str] = Field(None, max_length=10, description="Giới tính")
     phone: Optional[str] = Field(None, max_length=20, description="Số điện thoại")
-    department: Optional[str] = Field(None, max_length=100, description="Bộ phận")
+    department: str = Field(..., min_length=1, max_length=100, description="Bộ phận (bắt buộc)")
     position: Optional[str] = Field(None, max_length=100, description="Chức vụ")
     hire_date: Optional[date] = Field(None, description="Ngày vào làm")
     status: str = Field("ACTIVE", max_length=20, description="Trạng thái công nhân")

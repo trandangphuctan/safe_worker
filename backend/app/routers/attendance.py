@@ -1,78 +1,329 @@
+"""
+Attendance Router - Chấm công và lịch sử chấm công.
+
+Endpoints công khai (kiosk):
+    POST  /api/attendance/capture    → Ghi nhận chấm công từ kiosk (worker tự nhập mã)
+
+Endpoints yêu cầu xác thực Admin:
+    GET   /api/attendance/today      → Danh sách chấm công hôm nay
+    GET   /api/attendance/history    → Lịch sử chấm công theo khoảng ngày
+    GET   /api/attendance/stats      → Thống kê tổng quan (dashboard metrics)
+"""
+
 import base64
+import logging
 import os
-from datetime import datetime
-from pydantic import BaseModel, Field
-from fastapi import APIRouter, HTTPException
+from datetime import date, datetime, timedelta
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.orm import Session
 
 from backend.app.config import settings
-
+from backend.app.database import get_db
+from backend.app.models.admin import Admin
+from backend.app.models.worker import Worker
+from backend.app.repositories.attendance_repository import attendance_repository
+from backend.app.repositories.worker_repository import worker_repository
+from backend.app.schemas.attendance import (
+    AttendanceCaptureRequest,
+    AttendanceCaptureResponse,
+    AttendanceListResponse,
+    AttendanceRecordResponse,
+    AttendanceCheckResponse,
+    AttendanceStatsResponse,
+)
+from backend.app.services.auth_service import get_current_admin
 from backend.app.services.ppe_detection_service import ppe_detection_service
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/attendance", tags=["Attendance"])
 
 
-class AttendanceCaptureRequest(BaseModel):
-    action_type: str = Field(..., description="Loại điểm danh: CHECK_IN (Vào ca) hoặc CHECK_OUT (Ra ca)")
-    image_base64: str = Field(..., description="Dữ liệu ảnh dạng Base64 từ webcam")
+# ──────────────────────────────────────────────────────────────
+# HELPER: chuyển Attendance ORM → AttendanceRecordResponse
+# ──────────────────────────────────────────────────────────────
+def _build_record_response(att) -> AttendanceRecordResponse:
+    worker: Worker = att.worker
+    checks = [
+        AttendanceCheckResponse(
+            id=c.id,
+            action_type=c.action_type,
+            helmet_detected=c.helmet_detected,
+            vest_detected=c.vest_detected,
+            ppe_confidence=c.ppe_confidence,
+            result=c.result,
+            image_path=c.image_path,
+            created_at=c.created_at,
+        )
+        for c in (att.checks or [])
+    ]
+    return AttendanceRecordResponse(
+        id=att.id,
+        worker_id=att.worker_id,
+        worker_code=worker.worker_code if worker else "—",
+        worker_name=worker.full_name if worker else "—",
+        department=worker.department if worker else None,
+        work_date=att.work_date,
+        check_in=att.check_in,
+        check_out=att.check_out,
+        status=att.status,
+        checks=checks,
+        created_at=att.created_at,
+    )
 
 
-class AttendanceCaptureResponse(BaseModel):
-    success: bool
-    action_type: str
-    message: str
-    timestamp: str
-    image_filename: str
-    ppe_pass: Optional[bool] = None
-    ppe_status: Optional[str] = None
-    helmet: Optional[bool] = None
-    safety_vest: Optional[bool] = None
+# ──────────────────────────────────────────────────────────────
+# POST /capture  —  Ghi nhận chấm công (kiosk, không cần auth)
+# ──────────────────────────────────────────────────────────────
+@router.post(
+    "/capture",
+    response_model=AttendanceCaptureResponse,
+    summary="Ghi nhận chấm công từ kiosk",
+)
+def capture_attendance(data: AttendanceCaptureRequest, db: Session = Depends(get_db)):
+    """
+    Tiếp nhận ảnh từ kiosk chấm công. Worker tự nhập mã công nhân.
 
+    Luồng nghiệp vụ:
+    1. Xác minh worker_code tồn tại trong hệ thống.
+    2. Chạy kiểm tra PPE trên ảnh chụp.
+    3. CHECK_IN: Chỉ cho vào ca nếu PPE ĐẠT; FAIL/UNKNOWN → từ chối.
+    4. CHECK_OUT: Luôn ghi nhận ra ca, kèm trạng thái PPE.
+    5. Ghi bản ghi vào bảng attendance + attendance_checks.
+    """
+    action = data.action_type.strip().upper()
+    if action not in ("CHECK_IN", "CHECK_OUT"):
+        raise HTTPException(status_code=400, detail="action_type phải là CHECK_IN hoặc CHECK_OUT.")
 
-@router.post("/capture", response_model=AttendanceCaptureResponse, summary="Ghi nhận ảnh chấm công từ webcam")
-def capture_attendance(data: AttendanceCaptureRequest):
-    """Tiếp nhận ảnh chụp từ Webcam trạm chấm công (Vào ca / Ra ca), chạy kiểm tra PPE và lưu trữ vào hệ thống."""
-    action = data.action_type.upper()
-    if action not in ["CHECK_IN", "CHECK_OUT"]:
-        raise HTTPException(status_code=400, detail="Loại chấm công phải là CHECK_IN hoặc CHECK_OUT.")
+    # 1. Xác minh worker tồn tại
+    worker_code = data.worker_code.strip().upper()
+    worker = worker_repository.get_by_worker_code(db, worker_code)
+    if not worker:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Mã công nhân '{worker_code}' không tồn tại trong hệ thống."
+        )
+    if worker.status != "ACTIVE":
+        raise HTTPException(
+            status_code=403,
+            detail=f"Công nhân '{worker_code}' không còn hoạt động (trạng thái: {worker.status})."
+        )
+
+    # 2. Decode và lưu ảnh
+    img_str = data.image_base64
+    if "," in img_str:
+        raw_base64 = img_str.split(",")[1]
+    else:
+        raw_base64 = img_str
 
     try:
-        # Bóc tách phần header base64 nếu có (data:image/jpeg;base64,...)
-        img_str = data.image_base64
-        if "," in img_str:
-            raw_base64 = img_str.split(",")[1]
-        else:
-            raw_base64 = img_str
-
         image_bytes = base64.b64decode(raw_base64)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Dữ liệu ảnh base64 không hợp lệ.")
 
-        # Chạy kiểm tra PPE trực tiếp trên ảnh chụp
-        ppe_res = ppe_detection_service.detect_base64(raw_base64, return_annotated=False)
+    os.makedirs(settings.ATTENDANCE_IMAGE_PATH, exist_ok=True)
+    now = datetime.now()
+    timestamp_str = now.strftime("%Y%m%d_%H%M%S_%f")[:19]
+    filename = f"{worker_code}_{action.lower()}_{timestamp_str}.jpg"
+    file_path = os.path.join(settings.ATTENDANCE_IMAGE_PATH, filename)
+    with open(file_path, "wb") as f:
+        f.write(image_bytes)
 
-        # Đảm bảo thư mục lưu ảnh tồn tại
-        os.makedirs(settings.ATTENDANCE_IMAGE_PATH, exist_ok=True)
+    # 3. Chạy kiểm tra PPE
+    ppe_res = ppe_detection_service.detect_base64(raw_base64, return_annotated=False)
+    overall_status = ppe_res.get("overall_status", "UNKNOWN")
+    ppe_pass = bool(ppe_res.get("ppe_pass", False))
+    status_msg = ppe_res.get("status_message", "Chưa xác định")
 
-        now = datetime.now()
-        timestamp_str = now.strftime("%Y%m%d_%H%M%S_%f")[:19]
-        filename = f"{action.lower()}_{timestamp_str}.jpg"
-        file_path = os.path.join(settings.ATTENDANCE_IMAGE_PATH, filename)
+    reasons = []
+    for w in ppe_res.get("workers", []):
+        reasons.extend(w.get("reasons", []))
 
-        with open(file_path, "wb") as f:
-            f.write(image_bytes)
+    helmet_detected = ppe_res.get("helmet")
+    vest_detected = ppe_res.get("safety_vest")
 
-        action_display = "Vào ca" if action == "CHECK_IN" else "Ra ca"
-        ppe_msg = f" • Trạng thái: {ppe_res.get('status_message', 'Chưa xác định')}"
+    # 4. Quyết định nghiệp vụ
+    if action == "CHECK_IN":
+        if overall_status == "PASS" and ppe_pass:
+            is_success = True
+            check_result = "PASS"
+            msg = f"Vào ca thành công! Đạt chuẩn PPE ({worker.full_name})"
+        elif overall_status == "FAIL":
+            is_success = False
+            check_result = "FAIL"
+            msg = f"Từ chối vào ca: Vi phạm PPE ({status_msg}). Vui lòng trang bị đầy đủ mũ và áo bảo hộ!"
+        else:
+            is_success = False
+            check_result = "UNKNOWN"
+            msg = f"Chưa thể xác nhận: {status_msg}. Vui lòng đứng ngay ngắn trước camera và chụp lại!"
+    else:  # CHECK_OUT
+        is_success = True
+        check_result = "PASS" if ppe_pass else ("FAIL" if overall_status == "FAIL" else "UNKNOWN")
+        msg = f"Ra ca thành công! Trạng thái PPE: {status_msg} ({worker.full_name})"
 
-        return AttendanceCaptureResponse(
-            success=True,
+    # 5. Ghi vào DB (chỉ khi is_success hoặc CHECK_OUT)
+    if is_success:
+        today = now.date()
+        attendance = attendance_repository.get_by_worker_and_date(db, worker.id, today)
+
+        if action == "CHECK_IN":
+            if attendance is None:
+                attendance = attendance_repository.create(
+                    db=db, worker_id=worker.id,
+                    work_date=today, check_in=now, status="PRESENT"
+                )
+            else:
+                # Đã có bản ghi (ví dụ: vào ca lần 2 sau khi ra ca) → cập nhật check_in nếu chưa có
+                if attendance.check_in is None:
+                    attendance = attendance_repository.update_check_in(db, attendance, now)
+        else:  # CHECK_OUT
+            if attendance is None:
+                attendance = attendance_repository.create(
+                    db=db, worker_id=worker.id,
+                    work_date=today, check_out=now, status="PRESENT"
+                )
+            else:
+                attendance = attendance_repository.update_check_out(db, attendance, now)
+
+        # Ghi attendance_check log
+        attendance_repository.create_check(
+            db=db,
+            attendance_id=attendance.id,
             action_type=action,
-            message=f"Đã ghi nhận ảnh {action_display} thành công!{ppe_msg}",
-            timestamp=now.strftime("%d/%m/%Y %H:%M:%S"),
-            image_filename=filename,
-            ppe_pass=ppe_res.get("ppe_pass"),
-            ppe_status=ppe_res.get("status_message"),
-            helmet=ppe_res.get("helmet"),
-            safety_vest=ppe_res.get("safety_vest")
+            result=check_result,
+            helmet_detected=helmet_detected,
+            vest_detected=vest_detected,
+            ppe_confidence=ppe_res.get("confidence"),
+            image_path=f"{settings.ATTENDANCE_IMAGE_PATH}/{filename}".replace("\\", "/"),
         )
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Lỗi lưu trữ ảnh chấm công: {str(e)}")
 
+        logger.info(
+            f"[Attendance] {action} ghi nhận: worker={worker_code}, "
+            f"ppe={check_result}, file={filename}"
+        )
+
+    return AttendanceCaptureResponse(
+        success=is_success,
+        action_type=action,
+        message=msg,
+        timestamp=now.strftime("%d/%m/%Y %H:%M:%S"),
+        worker_code=worker_code,
+        worker_name=worker.full_name,
+        image_filename=filename,
+        ppe_pass=ppe_pass,
+        ppe_status=status_msg,
+        overall_status=overall_status,
+        helmet=helmet_detected,
+        safety_vest=vest_detected,
+        reasons=list(set(reasons)),
+    )
+
+
+# ──────────────────────────────────────────────────────────────
+# GET /today  —  Danh sách chấm công hôm nay (Admin)
+# ──────────────────────────────────────────────────────────────
+@router.get(
+    "/today",
+    response_model=AttendanceListResponse,
+    summary="Danh sách chấm công hôm nay",
+)
+def get_today_attendance(
+    skip: int = Query(0, ge=0),
+    limit: int = Query(200, ge=1, le=500),
+    db: Session = Depends(get_db),
+    _: Admin = Depends(get_current_admin),
+):
+    """Lấy toàn bộ bản ghi chấm công trong ngày hôm nay. Yêu cầu xác thực Admin."""
+    today = date.today()
+    records, total = attendance_repository.get_by_date(db, today, skip=skip, limit=limit)
+    return AttendanceListResponse(
+        success=True,
+        total=total,
+        date_filter=today.strftime("%d/%m/%Y"),
+        data=[_build_record_response(r) for r in records],
+    )
+
+
+# ──────────────────────────────────────────────────────────────
+# GET /history  —  Lịch sử chấm công theo khoảng ngày (Admin)
+# ──────────────────────────────────────────────────────────────
+@router.get(
+    "/history",
+    response_model=AttendanceListResponse,
+    summary="Lịch sử chấm công theo khoảng ngày",
+)
+def get_attendance_history(
+    from_date: Optional[str] = Query(None, description="Từ ngày (YYYY-MM-DD), mặc định 7 ngày trước"),
+    to_date: Optional[str] = Query(None, description="Đến ngày (YYYY-MM-DD), mặc định hôm nay"),
+    worker_code: Optional[str] = Query(None, description="Lọc theo mã công nhân"),
+    department: Optional[str] = Query(None, description="Lọc theo bộ phận"),
+    skip: int = Query(0, ge=0),
+    limit: int = Query(200, ge=1, le=500),
+    db: Session = Depends(get_db),
+    _: Admin = Depends(get_current_admin),
+):
+    """Lịch sử chấm công theo khoảng ngày, lọc theo công nhân hoặc bộ phận. Yêu cầu xác thực Admin."""
+    today = date.today()
+
+    try:
+        fd = date.fromisoformat(from_date) if from_date else today - timedelta(days=6)
+        td = date.fromisoformat(to_date) if to_date else today
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Định dạng ngày không hợp lệ. Dùng YYYY-MM-DD.")
+
+    if fd > td:
+        raise HTTPException(status_code=400, detail="from_date phải nhỏ hơn hoặc bằng to_date.")
+
+    worker_id = None
+    if worker_code:
+        w = worker_repository.get_by_worker_code(db, worker_code.strip().upper())
+        if not w:
+            raise HTTPException(status_code=404, detail=f"Không tìm thấy công nhân '{worker_code}'.")
+        worker_id = w.id
+
+    records, total = attendance_repository.get_range(
+        db=db,
+        from_date=fd, to_date=td,
+        worker_id=worker_id,
+        department=department,
+        skip=skip, limit=limit,
+    )
+    return AttendanceListResponse(
+        success=True,
+        total=total,
+        date_filter=f"{fd.strftime('%d/%m/%Y')} – {td.strftime('%d/%m/%Y')}",
+        data=[_build_record_response(r) for r in records],
+    )
+
+
+# ──────────────────────────────────────────────────────────────
+# GET /stats  —  Thống kê dashboard (Admin)
+# ──────────────────────────────────────────────────────────────
+@router.get(
+    "/stats",
+    response_model=AttendanceStatsResponse,
+    summary="Thống kê chấm công tổng quan",
+)
+def get_attendance_stats(
+    db: Session = Depends(get_db),
+    _: Admin = Depends(get_current_admin),
+):
+    """Thống kê số liệu hôm nay cho dashboard Admin. Yêu cầu xác thực Admin."""
+    today = date.today()
+    total_check_in  = attendance_repository.count_today_check_in(db, today)
+    total_check_out = attendance_repository.count_today_check_out(db, today)
+    total_ppe_pass  = attendance_repository.count_ppe_result_today(db, today, "PASS")
+    total_ppe_fail  = attendance_repository.count_ppe_result_today(db, today, "FAIL")
+    total_workers   = worker_repository.count(db)
+    attendance_rate = round((total_check_in / total_workers * 100), 1) if total_workers else 0.0
+
+    return AttendanceStatsResponse(
+        today=today.strftime("%d/%m/%Y"),
+        total_check_in=total_check_in,
+        total_check_out=total_check_out,
+        total_ppe_pass=total_ppe_pass,
+        total_ppe_fail=total_ppe_fail,
+        total_workers=total_workers,
+        attendance_rate=attendance_rate,
+    )

@@ -30,3 +30,9 @@ class LoginResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
     admin: AdminResponse
+
+
+class ChangePasswordRequest(BaseModel):
+    old_password: str = Field(..., min_length=1, description="Mật khẩu hiện tại")
+    new_password: str = Field(..., min_length=6, description="Mật khẩu mới (tối thiểu 6 ký tự)")
+    confirm_password: str = Field(..., min_length=6, description="Xác nhận mật khẩu mới")

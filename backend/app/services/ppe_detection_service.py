@@ -13,7 +13,7 @@ import cv2
 import numpy as np
 
 from backend.app.config import settings
-from backend.app.ai.ppe.yolo_detector import PPEDetector
+from backend.app.ai.ppe.yolo_detector import PPEDetector, PPEStatus, OverallStatus
 
 logger = logging.getLogger(__name__)
 
@@ -37,13 +37,13 @@ class PPEDetectionService:
             return
 
         if model_path is None:
-            # Ưu tiên models/yolo/best.pt theo cấu trúc dự án
-            self.model_path = os.path.join("models", "yolo", "best.pt")
+            # Ưu tiên models/yolo/best.pt theo cấu trúc dự án hoặc từ ENV
+            self.model_path = os.getenv("YOLO_MODEL_PATH", os.path.join("models", "yolo", "best.pt"))
         else:
             self.model_path = model_path
 
         # Lấy confidence threshold từ config (.env)
-        self.conf_threshold = getattr(settings, "CONFIDENCE_THRESHOLD", 0.5)
+        self.conf_threshold = getattr(settings, "CONFIDENCE_THRESHOLD", 0.35)
 
         logger.info(f"[PPEDetectionService] Khởi tạo service với model: {self.model_path}, conf: {self.conf_threshold}")
         self.detector = PPEDetector(
@@ -92,18 +92,45 @@ class PPEDetectionService:
         """
         Nhận frame dạng numpy array BGR và chạy kiểm tra PPE.
         """
-        result = self.detector.process_frame(image)
+        try:
+            result = self.detector.process_frame(image)
 
-        # Chuyển đổi annotated_image sang base64 nếu cần
-        annotated_base64 = None
-        if return_annotated and result.get("annotated_image") is not None:
-            annotated_base64 = self.encode_image_to_base64(result["annotated_image"])
+            # Chuyển đổi annotated_image sang base64 nếu cần
+            annotated_base64 = None
+            if return_annotated and result.get("annotated_image") is not None:
+                annotated_base64 = self.encode_image_to_base64(result["annotated_image"])
 
-        # Không trả raw numpy array qua JSON API
-        result_clean = {k: v for k, v in result.items() if k != "annotated_image"}
-        result_clean["annotated_image_base64"] = annotated_base64
+            # Không trả raw numpy array qua JSON API
+            result_clean = {k: v for k, v in result.items() if k != "annotated_image"}
+            result_clean["annotated_image_base64"] = annotated_base64
 
-        return result_clean
+            logger.info(
+                f"[PPEDetectionService] Processed frame: status={result_clean.get('status')} | "
+                f"overall_status={result_clean.get('overall_status')} | "
+                f"workers={result_clean.get('workers_count')} | "
+                f"ppe_pass={result_clean.get('ppe_pass')}"
+            )
+            return result_clean
+        except Exception as e:
+            logger.error(f"[PPEDetectionService] Lỗi khi xử lý frame: {e}", exc_info=True)
+            return {
+                "success": False,
+                "error": f"Lỗi nội bộ khi nhận diện PPE: {str(e)}",
+                "ppe_pass": False,
+                "status": OverallStatus.UNKNOWN.value,
+                "overall_status": OverallStatus.UNKNOWN.value,
+                "status_message": "Lỗi nội bộ xử lý ảnh",
+                "helmet": False,
+                "safety_vest": False,
+                "helmet_status": PPEStatus.UNKNOWN.value,
+                "vest_status": PPEStatus.UNKNOWN.value,
+                "workers_count": 0,
+                "workers": [],
+                "detections": [],
+                "inference_time_ms": 0.0,
+                "fps": 0.0,
+                "annotated_image_base64": None
+            }
 
     def detect_base64(self, base64_str: str, return_annotated: bool = True) -> Dict[str, Any]:
         """
@@ -111,14 +138,18 @@ class PPEDetectionService:
         """
         image = self.decode_base64_to_image(base64_str)
         if image is None:
+            logger.warning("[PPEDetectionService] Dữ liệu ảnh base64 không hợp lệ hoặc bị hỏng")
             return {
                 "success": False,
                 "error": "Dữ liệu ảnh base64 không hợp lệ hoặc bị hỏng.",
                 "ppe_pass": False,
                 "status": "INVALID_IMAGE",
+                "overall_status": OverallStatus.UNKNOWN.value,
                 "status_message": "Ảnh không hợp lệ",
                 "helmet": False,
                 "safety_vest": False,
+                "helmet_status": PPEStatus.UNKNOWN.value,
+                "vest_status": PPEStatus.UNKNOWN.value,
                 "workers_count": 0,
                 "workers": [],
                 "detections": [],
