@@ -267,19 +267,38 @@ class TestPPEBusinessRules(unittest.TestCase):
     def test_14_attendance_checkin_business_enforcement(self):
         # 1. Giả lập ảnh trắng (không có người -> UNKNOWN) gửi vào capture_attendance
         import cv2, base64
+        from unittest.mock import MagicMock, patch
+        from datetime import datetime
+
         dummy = np.zeros((240, 320, 3), dtype=np.uint8)
         _, buf = cv2.imencode(".jpg", dummy)
         b64_str = "data:image/jpeg;base64," + base64.b64encode(buf).decode("utf-8")
 
-        req = AttendanceCaptureRequest(action_type="CHECK_IN", image_base64=b64_str)
-        res = capture_attendance(req)
-        self.assertFalse(res.success, "CHECK_IN khi không có người phải từ chối (success == False)")
-        self.assertIn("Chưa thể ghi nhận Vào ca", res.message)
+        mock_db = MagicMock()
+        mock_worker = MagicMock()
+        mock_worker.id = 1
+        mock_worker.status = "ACTIVE"
+        mock_worker.full_name = "Nguyen Van Test"
 
-        # 2. Ngược lại CHECK_OUT (Ra ca): Vẫn cho phép ghi nhận kết thúc ca
-        req_out = AttendanceCaptureRequest(action_type="CHECK_OUT", image_base64=b64_str)
-        res_out = capture_attendance(req_out)
-        self.assertTrue(res_out.success, "CHECK_OUT cho phép ghi nhận giờ ra ca của công nhân")
+        with patch("backend.app.repositories.worker_repository.worker_repository.get_by_worker_code", return_value=mock_worker), \
+             patch("backend.app.repositories.attendance_repository.attendance_repository.get_by_worker_and_date", return_value=None):
+            req = AttendanceCaptureRequest(worker_code="TEST01", action_type="CHECK_IN", image_base64=b64_str)
+            res = capture_attendance(req, db=mock_db)
+            self.assertFalse(res.success, "CHECK_IN khi không có người phải từ chối (success == False)")
+
+        # 2. Ngược lại CHECK_OUT (Ra ca): Đã có check-in trước đó thì cho phép ghi nhận kết thúc ca
+        existing_att = MagicMock()
+        existing_att.id = 1
+        existing_att.check_in = datetime.now()
+        existing_att.check_out = None
+
+        with patch("backend.app.repositories.worker_repository.worker_repository.get_by_worker_code", return_value=mock_worker), \
+             patch("backend.app.repositories.attendance_repository.attendance_repository.get_by_worker_and_date", return_value=existing_att), \
+             patch("backend.app.repositories.attendance_repository.attendance_repository.update_check_out", return_value=existing_att), \
+             patch("backend.app.repositories.attendance_repository.attendance_repository.create_check"):
+            req_out = AttendanceCaptureRequest(worker_code="TEST01", action_type="CHECK_OUT", image_base64=b64_str)
+            res_out = capture_attendance(req_out, db=mock_db)
+            self.assertTrue(res_out.success, "CHECK_OUT cho phép ghi nhận giờ ra ca của công nhân")
 
 
 if __name__ == "__main__":

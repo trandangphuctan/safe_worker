@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, time, timedelta, UTC
 from typing import Optional, List, Tuple
 
 from sqlalchemy.orm import Session, joinedload
@@ -55,10 +55,11 @@ class AttendanceRepository:
         return record
 
     @staticmethod
-    def update_check_in(db: Session, attendance: Attendance, check_in: datetime) -> Attendance:
+    def update_check_in(db: Session, attendance: Attendance, check_in: datetime, status: str = "PRESENT") -> Attendance:
         """Cập nhật giờ vào ca."""
         attendance.check_in = check_in
-        attendance.updated_at = datetime.utcnow()
+        attendance.status = status
+        attendance.updated_at = datetime.now(UTC)
         db.commit()
         db.refresh(attendance)
         return attendance
@@ -67,7 +68,7 @@ class AttendanceRepository:
     def update_check_out(db: Session, attendance: Attendance, check_out: datetime) -> Attendance:
         """Cập nhật giờ ra ca."""
         attendance.check_out = check_out
-        attendance.updated_at = datetime.utcnow()
+        attendance.updated_at = datetime.now(UTC)
         db.commit()
         db.refresh(attendance)
         return attendance
@@ -76,16 +77,21 @@ class AttendanceRepository:
     def get_by_date(
         db: Session,
         work_date: date,
+        department: Optional[str] = None,
         skip: int = 0,
         limit: int = 200,
     ) -> Tuple[List[Attendance], int]:
         """Lấy danh sách chấm công theo ngày, kèm thông tin worker."""
         query = (
             db.query(Attendance)
-            .options(joinedload(Attendance.checks))
+            .join(Worker, Attendance.worker_id == Worker.id)
+            .options(joinedload(Attendance.checks), joinedload(Attendance.worker))
             .filter(Attendance.work_date == work_date)
-            .order_by(Attendance.check_in.desc().nullslast())
         )
+        if department and department != "ALL":
+            query = query.filter(Worker.department.ilike(f"%{department}%"))
+
+        query = query.order_by(Attendance.check_in.desc().nullslast())
         total = query.count()
         records = query.offset(skip).limit(limit).all()
         return records, total
@@ -104,7 +110,7 @@ class AttendanceRepository:
         query = (
             db.query(Attendance)
             .join(Worker, Attendance.worker_id == Worker.id)
-            .options(joinedload(Attendance.checks))
+            .options(joinedload(Attendance.checks), joinedload(Attendance.worker))
             .filter(
                 Attendance.work_date >= from_date,
                 Attendance.work_date <= to_date,
@@ -112,7 +118,7 @@ class AttendanceRepository:
         )
         if worker_id:
             query = query.filter(Attendance.worker_id == worker_id)
-        if department:
+        if department and department != "ALL":
             query = query.filter(Worker.department.ilike(f"%{department}%"))
 
         query = query.order_by(Attendance.work_date.desc(), Attendance.check_in.desc().nullslast())
@@ -121,22 +127,77 @@ class AttendanceRepository:
         return records, total
 
     @staticmethod
-    def count_today_check_in(db: Session, today: date) -> int:
+    def count_today_check_in(db: Session, today: date, department: Optional[str] = None) -> int:
         """Đếm số lượt vào ca hôm nay."""
-        return (
+        query = (
             db.query(Attendance)
+            .join(Worker, Attendance.worker_id == Worker.id)
             .filter(Attendance.work_date == today, Attendance.check_in.isnot(None))
-            .count()
         )
+        if department and department != "ALL":
+            query = query.filter(Worker.department.ilike(f"%{department}%"))
+        return query.count()
 
     @staticmethod
-    def count_today_check_out(db: Session, today: date) -> int:
+    def count_today_check_out(db: Session, today: date, department: Optional[str] = None) -> int:
         """Đếm số lượt ra ca hôm nay."""
-        return (
+        query = (
             db.query(Attendance)
+            .join(Worker, Attendance.worker_id == Worker.id)
             .filter(Attendance.work_date == today, Attendance.check_out.isnot(None))
-            .count()
         )
+        if department and department != "ALL":
+            query = query.filter(Worker.department.ilike(f"%{department}%"))
+        return query.count()
+
+    @staticmethod
+    def get_unmarked_workers(
+        db: Session,
+        today: date,
+        department: Optional[str] = None,
+    ) -> List[Worker]:
+        """Lấy danh sách các công nhân ACTIVE chưa thực hiện CHECK IN trong ngày hôm nay."""
+        subquery = (
+            db.query(Attendance.worker_id)
+            .filter(Attendance.work_date == today, Attendance.check_in.isnot(None))
+            .subquery()
+        )
+        query = db.query(Worker).filter(
+            Worker.status == "ACTIVE",
+            Worker.id.notin_(subquery),
+        )
+        if department and department != "ALL":
+            query = query.filter(Worker.department.ilike(f"%{department}%"))
+        return query.order_by(Worker.worker_code.asc()).all()
+
+    @staticmethod
+    def get_late_workers(
+        db: Session,
+        today: date,
+        work_start_time: str = "08:00",
+        grace_minutes: int = 15,
+        department: Optional[str] = None,
+    ) -> List[Attendance]:
+        """Lấy danh sách các công nhân đi trễ hôm nay."""
+        try:
+            sh, sm = map(int, work_start_time.split(":"))
+            threshold_time = datetime.combine(today, time(sh, sm)) + timedelta(minutes=grace_minutes)
+        except Exception:
+            threshold_time = datetime.combine(today, time(8, 15))
+
+        query = (
+            db.query(Attendance)
+            .join(Worker, Attendance.worker_id == Worker.id)
+            .options(joinedload(Attendance.worker))
+            .filter(
+                Attendance.work_date == today,
+                Attendance.check_in.isnot(None),
+                Attendance.check_in > threshold_time,
+            )
+        )
+        if department and department != "ALL":
+            query = query.filter(Worker.department.ilike(f"%{department}%"))
+        return query.order_by(Attendance.check_in.asc()).all()
 
     # ──────────────────────────────────
     # ATTENDANCE CHECKS
@@ -173,17 +234,20 @@ class AttendanceRepository:
         return check
 
     @staticmethod
-    def count_ppe_result_today(db: Session, today: date, result: str) -> int:
+    def count_ppe_result_today(db: Session, today: date, result: str, department: Optional[str] = None) -> int:
         """Đếm số lần chấm công với kết quả PPE cụ thể hôm nay."""
-        return (
+        query = (
             db.query(AttendanceCheck)
             .join(Attendance, AttendanceCheck.attendance_id == Attendance.id)
+            .join(Worker, Attendance.worker_id == Worker.id)
             .filter(
                 Attendance.work_date == today,
                 AttendanceCheck.result == result,
             )
-            .count()
         )
+        if department and department != "ALL":
+            query = query.filter(Worker.department.ilike(f"%{department}%"))
+        return query.count()
 
 
 attendance_repository = AttendanceRepository()

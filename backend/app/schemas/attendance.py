@@ -14,13 +14,6 @@ class AttendanceCaptureRequest(BaseModel):
     image_base64: str = Field(..., description="Dữ liệu ảnh dạng Base64 từ webcam")
 
 
-class ChangePasswordRequest(BaseModel):
-    """Request đổi mật khẩu admin."""
-    old_password: str = Field(..., min_length=1, description="Mật khẩu hiện tại")
-    new_password: str = Field(..., min_length=6, description="Mật khẩu mới (tối thiểu 6 ký tự)")
-    confirm_password: str = Field(..., min_length=6, description="Xác nhận mật khẩu mới")
-
-
 # ──────────────────────────────────────────────
 # RESPONSE SCHEMAS
 # ──────────────────────────────────────────────
@@ -33,7 +26,7 @@ class AttendanceCaptureResponse(BaseModel):
     timestamp: str
     worker_code: Optional[str] = None
     worker_name: Optional[str] = None
-    image_filename: str
+    image_filename: Optional[str] = None
     ppe_pass: Optional[bool] = None
     ppe_status: Optional[str] = None
     overall_status: Optional[str] = None
@@ -64,6 +57,7 @@ class AttendanceRecordResponse(BaseModel):
     worker_code: str
     worker_name: str
     department: Optional[str] = None
+    work_area: Optional[str] = None
     work_date: date
     check_in: Optional[datetime] = None
     check_out: Optional[datetime] = None
@@ -84,7 +78,7 @@ class AttendanceListResponse(BaseModel):
 
 
 class AttendanceStatsResponse(BaseModel):
-    """Thống kê chấm công tổng quan."""
+    """Thống kê chấm công tổng quan (cơ bản)."""
     today: str
     total_check_in: int
     total_check_out: int
@@ -92,3 +86,44 @@ class AttendanceStatsResponse(BaseModel):
     total_ppe_fail: int
     total_workers: int
     attendance_rate: float
+
+
+class WorkerStatusItem(BaseModel):
+    worker_id: int
+    worker_code: str
+    full_name: str
+    department: Optional[str] = None
+    work_area: Optional[str] = None
+    phone: Optional[str] = None
+    check_in: Optional[datetime] = None
+    check_out: Optional[datetime] = None
+    status: str  # NOT_CHECKED_IN, PRESENT, CHECKED_OUT, LATE, OUTSIDE
+
+
+class AdminDashboardMetrics(BaseModel):
+    today: str
+    total_workers: int
+    total_hr_accounts: int
+    checked_in_count: int
+    not_checked_in_count: int
+    checked_out_count: int
+    pending_gate_pass_count: int
+    outside_workers_count: int
+    overdue_gate_pass_count: int
+    ppe_alerts_today: int
+    attendance_rate: float
+
+
+class HRDashboardMetrics(BaseModel):
+    today: str
+    managed_workers_count: int
+    checked_in_count: int
+    not_checked_in_count: int
+    checked_out_count: int
+    late_workers_count: int
+    pending_gate_pass_count: int
+    outside_workers_count: int
+    overdue_gate_pass_count: int
+    ppe_alerts_today: int
+    lunch_break_info: str
+    work_time_info: str

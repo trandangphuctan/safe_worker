@@ -15,6 +15,7 @@ class Worker(Base):
     gender = Column(String(10), nullable=True)
     phone = Column(String(20), nullable=True)
     department = Column(String(100), nullable=True)
+    work_area = Column(String(100), nullable=True)
     position = Column(String(100), nullable=True)
     hire_date = Column(Date, nullable=True)
     face_image = Column(String(255), nullable=True)
@@ -27,3 +28,4 @@ class Worker(Base):
     # Relationships
     face_embeddings = relationship("FaceEmbedding", back_populates="worker", cascade="all, delete-orphan")
     attendances = relationship("Attendance", back_populates="worker", cascade="all, delete-orphan")
+    gate_passes = relationship("GatePassRequest", back_populates="worker", cascade="all, delete-orphan")

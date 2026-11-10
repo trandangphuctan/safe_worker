@@ -10,7 +10,8 @@ class WorkerCreateRequest(BaseModel):
     date_of_birth: Optional[date] = Field(None, description="Ngày sinh")
     gender: Optional[str] = Field(None, max_length=10, description="Giới tính")
     phone: Optional[str] = Field(None, max_length=20, description="Số điện thoại")
-    department: str = Field(..., min_length=1, max_length=100, description="Bộ phận (bắt buộc)")
+    department: Optional[str] = Field(None, max_length=100, description="Bộ phận")
+    work_area: Optional[str] = Field(None, max_length=100, description="Khu vực làm việc")
     position: Optional[str] = Field(None, max_length=100, description="Chức vụ")
     hire_date: Optional[date] = Field(None, description="Ngày vào làm")
     status: str = Field("ACTIVE", max_length=20, description="Trạng thái công nhân")
@@ -24,6 +25,7 @@ class WorkerUpdateRequest(BaseModel):
     gender: Optional[str] = Field(None, max_length=10)
     phone: Optional[str] = Field(None, max_length=20)
     department: Optional[str] = Field(None, max_length=100)
+    work_area: Optional[str] = Field(None, max_length=100)
     position: Optional[str] = Field(None, max_length=100)
     hire_date: Optional[date] = None
     status: Optional[str] = Field(None, max_length=20)
@@ -39,6 +41,7 @@ class WorkerResponse(BaseModel):
     gender: Optional[str] = None
     phone: Optional[str] = None
     department: Optional[str] = None
+    work_area: Optional[str] = None
     position: Optional[str] = None
     hire_date: Optional[date] = None
     face_image: Optional[str] = None

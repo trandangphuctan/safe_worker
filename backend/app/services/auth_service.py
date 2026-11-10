@@ -21,7 +21,7 @@ security_scheme = HTTPBearer(auto_error=False)
 
 
 class AuthService:
-    """Authentication and security services for Admin users."""
+    """Authentication and security services for Admin & HR users."""
 
     @staticmethod
     def hash_password(password: str) -> str:
@@ -71,13 +71,13 @@ class AuthService:
     def create_access_token(cls, data: Dict[str, Any], expires_delta: Optional[timedelta] = None) -> str:
         """Generate a standard HMAC-SHA256 JWT access token."""
         header = {"alg": "HS256", "typ": "JWT"}
-        
+
         now = datetime.now(timezone.utc)
         if expires_delta:
             expire = now + expires_delta
         else:
             expire = now + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
-            
+
         payload = data.copy()
         payload["exp"] = int(expire.timestamp())
         payload["iat"] = int(now.timestamp())
@@ -129,35 +129,45 @@ class AuthService:
 
     @classmethod
     def authenticate_admin(cls, db: Session, login_data: AdminLoginRequest) -> Tuple[Admin, str]:
-        """Authenticate admin credentials and return admin entity with access token."""
-        admin = admin_repository.get_by_username(db, login_data.username.strip())
-        if not admin:
+        """Authenticate user (Admin or HR) and return user entity with access token."""
+        user = admin_repository.get_by_username(db, login_data.username.strip())
+        if not user:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Tài khoản hoặc mật khẩu không chính xác.",
                 headers={"WWW-Authenticate": "Bearer"},
             )
 
-        if not cls.verify_password(login_data.password, admin.password_hash):
+        if not cls.verify_password(login_data.password, user.password_hash):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Tài khoản hoặc mật khẩu không chính xác.",
                 headers={"WWW-Authenticate": "Bearer"},
+            )
+
+        if getattr(user, "status", "ACTIVE") == "LOCKED":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Tài khoản của bạn đã bị khóa. Vui lòng liên hệ Quản trị viên hệ thống.",
             )
 
         token = cls.create_access_token(
             data={
-                "sub": admin.username,
-                "admin_id": admin.id,
-                "full_name": admin.full_name
+                "sub": user.username,
+                "user_id": user.id,
+                "admin_id": user.id,
+                "full_name": user.full_name,
+                "role": getattr(user, "role", "ADMIN"),
+                "department_scope": getattr(user, "department_scope", "ALL"),
             }
         )
-        return admin, token
+        return user, token
 
     @classmethod
     def seed_default_admin(cls, db: Session) -> Optional[Admin]:
-        """Seed a default administrator account if none exists."""
-        if admin_repository.count(db) == 0:
+        """Seed default administrator and HR demo accounts if none exist."""
+        admin_count = admin_repository.count(db, role="ADMIN")
+        if admin_count == 0:
             default_username = "admin"
             default_password = "admin123"
             default_name = "Quản trị viên hệ thống"
@@ -167,7 +177,10 @@ class AuthService:
                 db=db,
                 username=default_username,
                 password_hash=hashed,
-                full_name=default_name
+                full_name=default_name,
+                role="ADMIN",
+                status="ACTIVE",
+                department_scope="ALL",
             )
             return admin
         return None
@@ -176,11 +189,11 @@ class AuthService:
 auth_service = AuthService()
 
 
-def get_current_admin(
+def get_current_user(
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(security_scheme),
     db: Session = Depends(get_db)
 ) -> Admin:
-    """Dependency to retrieve currently authenticated admin from Bearer token."""
+    """Dependency to retrieve currently authenticated user (Admin or HR) from Bearer token."""
     if not credentials or not credentials.credentials:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -204,12 +217,42 @@ def get_current_admin(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    admin = admin_repository.get_by_username(db, username=username)
-    if not admin:
+    user = admin_repository.get_by_username(db, username=username)
+    if not user:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Tài khoản quản trị không tồn tại trong hệ thống.",
+            detail="Tài khoản không tồn tại trong hệ thống.",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    return admin
+    if getattr(user, "status", "ACTIVE") == "LOCKED":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Tài khoản của bạn đã bị khóa. Vui lòng liên hệ Quản trị viên hệ thống.",
+        )
+
+    return user
+
+
+def require_admin(current_user: Admin = Depends(get_current_user)) -> Admin:
+    """Dependency ensuring the user possesses ADMIN role."""
+    if getattr(current_user, "role", "ADMIN") != "ADMIN":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Truy cập bị từ chối: Chức năng này chỉ dành cho Quản trị viên (ADMIN)."
+        )
+    return current_user
+
+
+def require_hr_or_admin(current_user: Admin = Depends(get_current_user)) -> Admin:
+    """Dependency allowing both HR and ADMIN roles."""
+    if getattr(current_user, "role", "ADMIN") not in ("ADMIN", "HR"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Truy cập bị từ chối: Yêu cầu vai trò ADMIN hoặc HR."
+        )
+    return current_user
+
+
+# For backward compatibility
+get_current_admin = get_current_user

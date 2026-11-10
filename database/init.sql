@@ -1,4 +1,4 @@
--- Safe Worker Database Initialization Script
+-- Safe Worker Database Initialization Script (v2.0)
 -- Charset: utf8mb4, Collation: utf8mb4_unicode_ci
 
 CREATE DATABASE IF NOT EXISTS `safe_worker`
@@ -7,16 +7,46 @@ CREATE DATABASE IF NOT EXISTS `safe_worker`
 
 USE `safe_worker`;
 
--- 1. Table: admins
+-- 1. Table: admins (Người dùng hệ thống: ADMIN & HR)
 CREATE TABLE IF NOT EXISTS `admins` (
     `id` INT AUTO_INCREMENT PRIMARY KEY,
     `username` VARCHAR(50) NOT NULL UNIQUE,
     `password_hash` VARCHAR(255) NOT NULL,
     `full_name` VARCHAR(100) NOT NULL,
-    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    `role` VARCHAR(20) NOT NULL DEFAULT 'ADMIN' COMMENT 'ADMIN hoặc HR',
+    `status` VARCHAR(20) NOT NULL DEFAULT 'ACTIVE' COMMENT 'ACTIVE hoặc LOCKED',
+    `department_scope` VARCHAR(255) NULL DEFAULT 'ALL' COMMENT 'Phạm vi phòng ban quản lý cho HR (ALL hoặc mã phòng ban)',
+    `email` VARCHAR(100) NULL,
+    `phone` VARCHAR(20) NULL,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 2. Table: workers
+-- 2. Table: departments (Phòng ban & Bộ phận)
+CREATE TABLE IF NOT EXISTS `departments` (
+    `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `code` VARCHAR(50) NOT NULL UNIQUE,
+    `name` VARCHAR(100) NOT NULL,
+    `manager_name` VARCHAR(100) NULL,
+    `description` TEXT NULL,
+    `status` VARCHAR(20) NOT NULL DEFAULT 'ACTIVE',
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 3. Table: work_areas (Khu vực làm việc)
+CREATE TABLE IF NOT EXISTS `work_areas` (
+    `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `code` VARCHAR(50) NOT NULL UNIQUE,
+    `name` VARCHAR(100) NOT NULL,
+    `risk_level` VARCHAR(20) NOT NULL DEFAULT 'MEDIUM',
+    `description` TEXT NULL,
+    `status` VARCHAR(20) NOT NULL DEFAULT 'ACTIVE',
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 4. Table: workers (Hồ sơ công nhân)
 CREATE TABLE IF NOT EXISTS `workers` (
     `id` INT AUTO_INCREMENT PRIMARY KEY,
     `worker_code` VARCHAR(50) NOT NULL UNIQUE,
@@ -25,16 +55,17 @@ CREATE TABLE IF NOT EXISTS `workers` (
     `gender` VARCHAR(10) NULL,
     `phone` VARCHAR(20) NULL,
     `department` VARCHAR(100) NULL,
+    `work_area` VARCHAR(100) NULL,
     `position` VARCHAR(100) NULL,
     `hire_date` DATE NULL,
     `face_image` VARCHAR(255) NULL,
-    `face_embedding` LONGTEXT NULL COMMENT 'ArcFace embedding vector (JSON string). NULL until Phase 2 integration.',
+    `face_embedding` LONGTEXT NULL COMMENT 'ArcFace embedding vector (JSON string).',
     `status` VARCHAR(20) NOT NULL DEFAULT 'ACTIVE',
     `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 3. Table: face_embeddings
+-- 5. Table: face_embeddings
 CREATE TABLE IF NOT EXISTS `face_embeddings` (
     `id` INT AUTO_INCREMENT PRIMARY KEY,
     `worker_id` INT NOT NULL,
@@ -47,7 +78,7 @@ CREATE TABLE IF NOT EXISTS `face_embeddings` (
         ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 4. Table: attendance
+-- 6. Table: attendance (Hai đợt trong ngày: CHECK_IN và CHECK_OUT)
 CREATE TABLE IF NOT EXISTS `attendance` (
     `id` INT AUTO_INCREMENT PRIMARY KEY,
     `worker_id` INT NOT NULL,
@@ -65,21 +96,70 @@ CREATE TABLE IF NOT EXISTS `attendance` (
         UNIQUE (`worker_id`, `work_date`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 5. Table: attendance_checks
+-- 7. Table: attendance_checks (Chi tiết kiểm tra PPE và nhận diện từng lần quét)
 CREATE TABLE IF NOT EXISTS `attendance_checks` (
     `id` INT AUTO_INCREMENT PRIMARY KEY,
     `attendance_id` INT NOT NULL,
-    `action_type` VARCHAR(20) NOT NULL,
+    `action_type` VARCHAR(20) NOT NULL COMMENT 'CHECK_IN hoặc CHECK_OUT',
     `face_similarity` FLOAT NULL,
     `liveness_score` FLOAT NULL,
     `helmet_detected` TINYINT(1) NULL,
     `vest_detected` TINYINT(1) NULL,
     `ppe_confidence` FLOAT NULL,
-    `result` VARCHAR(20) NOT NULL,
+    `result` VARCHAR(20) NOT NULL COMMENT 'PASS, FAIL, UNKNOWN',
     `image_path` VARCHAR(255) NULL,
     `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT `fk_attendance_checks_attendance`
         FOREIGN KEY (`attendance_id`) REFERENCES `attendance` (`id`)
         ON DELETE CASCADE
         ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 8. Table: gate_pass_requests (Quản lý yêu cầu ra ngoài độc lập với 2 đợt chấm công)
+CREATE TABLE IF NOT EXISTS `gate_pass_requests` (
+    `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `worker_id` INT NOT NULL,
+    `expected_out_time` DATETIME NOT NULL,
+    `expected_in_time` DATETIME NOT NULL,
+    `reason` TEXT NOT NULL,
+    `status` VARCHAR(20) NOT NULL DEFAULT 'PENDING' COMMENT 'PENDING, APPROVED, REJECTED, OUTSIDE, RETURNED, OVERDUE, CANCELLED',
+    `approver_id` INT NULL,
+    `actual_out_time` DATETIME NULL,
+    `actual_in_time` DATETIME NULL,
+    `notes` TEXT NULL,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    CONSTRAINT `fk_gate_pass_worker`
+        FOREIGN KEY (`worker_id`) REFERENCES `workers` (`id`)
+        ON DELETE CASCADE
+        ON UPDATE CASCADE,
+    CONSTRAINT `fk_gate_pass_approver`
+        FOREIGN KEY (`approver_id`) REFERENCES `admins` (`id`)
+        ON DELETE SET NULL
+        ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 9. Table: system_settings (Cấu hình hệ thống)
+CREATE TABLE IF NOT EXISTS `system_settings` (
+    `key` VARCHAR(50) PRIMARY KEY,
+    `value` TEXT NOT NULL,
+    `description` VARCHAR(255) NULL,
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 10. Table: audit_logs (Nhật ký thao tác và bảo mật)
+CREATE TABLE IF NOT EXISTS `audit_logs` (
+    `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `user_id` INT NULL,
+    `username` VARCHAR(50) NOT NULL,
+    `role` VARCHAR(20) NOT NULL,
+    `action` VARCHAR(50) NOT NULL,
+    `target_type` VARCHAR(50) NULL,
+    `target_id` VARCHAR(50) NULL,
+    `details` TEXT NULL,
+    `ip_address` VARCHAR(50) NULL,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX `idx_audit_logs_user` (`user_id`),
+    INDEX `idx_audit_logs_action` (`action`),
+    INDEX `idx_audit_logs_created` (`created_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

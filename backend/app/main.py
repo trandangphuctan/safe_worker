@@ -5,33 +5,56 @@ from fastapi.middleware.cors import CORSMiddleware
 from backend.app.config import settings
 from backend.app.database import SessionLocal
 from backend.app.routers.auth import router as auth_router
+from backend.app.routers.accounts import router as accounts_router
 from backend.app.routers.attendance import router as attendance_router
 from backend.app.routers.workers import router as workers_router
+from backend.app.routers.gate_pass import router as gate_pass_router
+from backend.app.routers.departments import router as departments_router
+from backend.app.routers.work_areas import router as work_areas_router
+from backend.app.routers.settings import router as settings_router
+from backend.app.routers.audit_logs import router as audit_logs_router
 from backend.app.routers.ppe import router as ppe_router
 from backend.app.services.auth_service import auth_service
+from backend.app.repositories.admin_repository import admin_repository
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    # Startup: Tự động khởi tạo tài khoản admin mặc định nếu chưa có
+    # Startup: Tự động khởi tạo tài khoản admin và hr mặc định nếu chưa có
     db = SessionLocal()
     try:
         admin = auth_service.seed_default_admin(db)
         if admin:
             print(f"[*] Đã khởi tạo tài khoản quản trị mặc định: username='{admin.username}', password='admin123'")
+
+        # Khởi tạo tài khoản HR demo nếu chưa có tài khoản HR nào
+        if admin_repository.count(db, role="HR") == 0:
+            hr_pw = auth_service.hash_password("hr123")
+            hr_user = admin_repository.create(
+                db=db,
+                username="hr_demo",
+                password_hash=hr_pw,
+                full_name="Quản lý Nhân sự Demo",
+                role="HR",
+                status="ACTIVE",
+                department_scope="ALL",
+                email="hr@safeworker.vn",
+                phone="0912345678",
+            )
+            print(f"[*] Đã khởi tạo tài khoản HR demo: username='{hr_user.username}', password='hr123'")
     except Exception as e:
-        print(f"[!] Cảnh báo kiểm tra tài khoản admin: {e}")
+        print(f"[!] Cảnh báo kiểm tra tài khoản hệ thống: {e}")
     finally:
         db.close()
 
     yield
-    # Shutdown logic (nếu có)
+    # Shutdown logic
 
 
 app = FastAPI(
     title=settings.APP_NAME,
-    description="Backend API for Safe Worker - Automated Attendance and PPE Detection System",
-    version="1.0.0",
+    description="Backend API for Safe Worker - Automated Attendance and PPE Detection System with Admin & HR Roles",
+    version="2.0.0",
     lifespan=lifespan
 )
 
@@ -46,10 +69,15 @@ app.add_middleware(
 
 # Include Routers
 app.include_router(auth_router, prefix=settings.API_PREFIX)
+app.include_router(accounts_router, prefix=settings.API_PREFIX)
 app.include_router(attendance_router, prefix=settings.API_PREFIX)
 app.include_router(workers_router, prefix=settings.API_PREFIX)
+app.include_router(gate_pass_router, prefix=settings.API_PREFIX)
+app.include_router(departments_router, prefix=settings.API_PREFIX)
+app.include_router(work_areas_router, prefix=settings.API_PREFIX)
+app.include_router(settings_router, prefix=settings.API_PREFIX)
+app.include_router(audit_logs_router, prefix=settings.API_PREFIX)
 app.include_router(ppe_router, prefix=settings.API_PREFIX)
-
 
 
 @app.get("/health", tags=["System"])
@@ -58,7 +86,8 @@ def health_check():
     return {
         "status": "healthy",
         "app_name": settings.APP_NAME,
-        "app_env": settings.APP_ENV
+        "app_env": settings.APP_ENV,
+        "version": "2.0.0",
     }
 
 

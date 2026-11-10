@@ -56,6 +56,15 @@ if not backend_ok:
 
 col_left, col_right = st.columns([3, 2])
 
+# Sidebar — link nhanh đến cổng quản trị
+with st.sidebar:
+    st.markdown("### 🛡️ Safe Worker")
+    st.divider()
+    st.page_link("pages/admin.py", label="🛡️ Trang Quản trị (Admin)", icon="🛡️")
+    st.page_link("pages/hr.py",    label="🏢 Trang Nhân sự (HR)",      icon="🏢")
+    st.divider()
+    st.caption("Kiosk chấm công công nhân")
+
 with col_left:
     st.subheader("📷 Trạm Quét Webcam Điểm Danh")
     st.caption("Bật camera để nhận diện công nhân. Chọn **Vào ca** hoặc **Ra ca** để ghi nhận lượt chấm công.")
@@ -84,6 +93,14 @@ with col_right:
         <div style="font-weight: 700; color: #38bdf8; margin-bottom: 8px;">3. Kiểm tra đồ bảo hộ PPE (YOLOv11)</div>
         <div style="color: #cbd5e1; font-size: 14px;">
             Bắt buộc phải đội <b>Mũ bảo hộ (Hardhat)</b> và mặc <b>Áo phản quang (Safety Vest)</b> trước khi bước vào khu vực thi công.
+        </div>
+    </div>
+
+    <div class="instruction-card" style="border-color: #059669; background-color: #064e3b22;">
+        <div style="font-weight: 700; color: #34d399; margin-bottom: 8px;">⏰ Ca làm việc & Giờ nghỉ trưa</div>
+        <div style="color: #cbd5e1; font-size: 13px;">
+            • Quy trình gồm <b>2 đợt chính thức</b>: <b>Vào ca (CHECK IN)</b> và <b>Ra ca (CHECK OUT)</b>.<br>
+            • <b>Nghỉ trưa:</b> Thời gian nghỉ theo lịch biểu (12:00 - 13:00). <i>Không yêu cầu công nhân quét mặt điểm danh vào giờ nghỉ trưa.</i>
         </div>
     </div>
     """, unsafe_allow_html=True)

@@ -1,8 +1,9 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from backend.app.database import get_db
 from backend.app.models.admin import Admin
+from backend.app.repositories.audit_log_repository import audit_log_repository
 from backend.app.schemas.admin import (
     AdminLoginRequest,
     LoginResponse,
@@ -11,83 +12,108 @@ from backend.app.schemas.admin import (
 )
 from backend.app.services.auth_service import (
     auth_service,
-    get_current_admin,
+    get_current_user,
 )
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
 
-@router.post("/login", response_model=LoginResponse, summary="Đăng nhập quản trị viên")
+@router.post("/login", response_model=LoginResponse, summary="Đăng nhập chung (Admin & HR)")
 def login(
     login_data: AdminLoginRequest,
+    request: Request,
     db: Session = Depends(get_db)
 ):
-    """Xác thực tài khoản quản trị viên và cấp Bearer Token truy cập hệ thống."""
+    """Xác thực tài khoản Admin hoặc HR và cấp Bearer Token có chứa Role."""
     try:
-        admin, token = auth_service.authenticate_admin(db=db, login_data=login_data)
+        user, token = auth_service.authenticate_admin(db=db, login_data=login_data)
+        ip = request.client.host if request.client else None
+
+        # Ghi nhật ký đăng nhập
+        try:
+            audit_log_repository.log(
+                db=db,
+                username=user.username,
+                role=getattr(user, "role", "ADMIN"),
+                action="LOGIN",
+                user_id=user.id,
+                target_type="AUTH",
+                target_id=str(user.id),
+                details=f"Đăng nhập thành công với vai trò {getattr(user, 'role', 'ADMIN')}",
+                ip_address=ip,
+            )
+        except Exception:
+            pass
+
         return LoginResponse(
             success=True,
             message="Đăng nhập thành công",
             access_token=token,
             token_type="bearer",
-            admin=AdminResponse.model_validate(admin)
+            admin=AdminResponse.model_validate(user)
         )
     except HTTPException:
         raise
     except Exception as e:
         raise HTTPException(
             status_code=500,
-            detail=f"Lỗi cơ sở dữ liệu MySQL: Hãy kiểm tra MySQL đã được bật chưa ({str(e)})"
+            detail=f"Lỗi máy chủ cơ sở dữ liệu: {str(e)}"
         )
 
 
-@router.get("/me", response_model=AdminResponse, summary="Thông tin quản trị viên hiện tại")
+@router.get("/me", response_model=AdminResponse, summary="Thông tin người dùng hiện tại")
 def get_me(
-    current_admin: Admin = Depends(get_current_admin)
+    current_user: Admin = Depends(get_current_user)
 ):
-    """Lấy thông tin tài khoản quản trị viên đang đăng nhập thông qua Bearer Token."""
-    return AdminResponse.model_validate(current_admin)
+    """Lấy thông tin tài khoản đang đăng nhập (bao gồm vai trò ADMIN / HR)."""
+    return AdminResponse.model_validate(current_user)
 
 
-@router.put("/change-password", summary="Đổi mật khẩu quản trị viên")
+@router.put("/change-password", summary="Đổi mật khẩu người dùng")
 def change_password(
     data: ChangePasswordRequest,
-    current_admin: Admin = Depends(get_current_admin),
+    request: Request,
+    current_user: Admin = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """
-    Đổi mật khẩu tài khoản admin đang đăng nhập.
-
-    Yêu cầu:
-    - Nhập đúng mật khẩu hiện tại.
-    - Mật khẩu mới tối thiểu 6 ký tự.
-    - Xác nhận mật khẩu mới phải khớp.
-    """
-    # Kiểm tra mật khẩu mới và xác nhận khớp nhau
+    """Đổi mật khẩu tài khoản hiện tại."""
     if data.new_password != data.confirm_password:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Mật khẩu mới và xác nhận mật khẩu không khớp."
         )
 
-    # Kiểm tra mật khẩu hiện tại
-    if not auth_service.verify_password(data.old_password, current_admin.password_hash):
+    if not auth_service.verify_password(data.old_password, current_user.password_hash):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Mật khẩu hiện tại không đúng."
         )
 
-    # Không cho phép đặt lại mật khẩu giống mật khẩu cũ
     if data.new_password == data.old_password:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Mật khẩu mới không được trùng với mật khẩu hiện tại."
         )
 
-    # Cập nhật mật khẩu
     new_hash = auth_service.hash_password(data.new_password)
-    current_admin.password_hash = new_hash
+    current_user.password_hash = new_hash
     db.commit()
+
+    ip = request.client.host if request.client else None
+    try:
+        audit_log_repository.log(
+            db=db,
+            username=current_user.username,
+            role=getattr(current_user, "role", "ADMIN"),
+            action="CHANGE_PASSWORD",
+            user_id=current_user.id,
+            target_type="AUTH",
+            target_id=str(current_user.id),
+            details="Người dùng đã đổi mật khẩu thành công",
+            ip_address=ip,
+        )
+    except Exception:
+        pass
 
     return {
         "success": True,
@@ -95,11 +121,29 @@ def change_password(
     }
 
 
-@router.post("/logout", summary="Đăng xuất quản trị viên")
+@router.post("/logout", summary="Đăng xuất")
 def logout(
-    _: Admin = Depends(get_current_admin)
+    request: Request,
+    current_user: Admin = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ):
-    """Xác nhận đăng xuất tài khoản quản trị viên."""
+    """Xác nhận đăng xuất tài khoản."""
+    ip = request.client.host if request.client else None
+    try:
+        audit_log_repository.log(
+            db=db,
+            username=current_user.username,
+            role=getattr(current_user, "role", "ADMIN"),
+            action="LOGOUT",
+            user_id=current_user.id,
+            target_type="AUTH",
+            target_id=str(current_user.id),
+            details="Đăng xuất khỏi hệ thống",
+            ip_address=ip,
+        )
+    except Exception:
+        pass
+
     return {
         "success": True,
         "message": "Đăng xuất thành công"
