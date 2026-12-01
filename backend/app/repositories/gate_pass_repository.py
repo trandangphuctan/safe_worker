@@ -1,5 +1,6 @@
-from datetime import datetime, date, UTC
+from datetime import datetime, date
 from typing import Optional, List, Tuple
+from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
 from backend.app.models.gate_pass import GatePassRequest
@@ -52,7 +53,7 @@ class GatePassRepository:
         req.status = status  # 'APPROVED' hoặc 'REJECTED'
         if notes:
             req.notes = f"{req.notes}\n[Ghi chú duyệt]: {notes}" if req.notes else notes
-        req.updated_at = datetime.now(UTC)
+        req.updated_at = datetime.now()
         db.commit()
         db.refresh(req)
         return req
@@ -68,7 +69,7 @@ class GatePassRepository:
         req.actual_out_time = actual_out_time
         if notes:
             req.notes = f"{req.notes}\n[Ghi chú ra ngoài]: {notes}" if req.notes else notes
-        req.updated_at = datetime.now(UTC)
+        req.updated_at = datetime.now()
         db.commit()
         db.refresh(req)
         return req
@@ -84,7 +85,21 @@ class GatePassRepository:
         req.actual_in_time = actual_in_time
         if notes:
             req.notes = f"{req.notes}\n[Ghi chú quay lại]: {notes}" if req.notes else notes
-        req.updated_at = datetime.now(UTC)
+        req.updated_at = datetime.now()
+        db.commit()
+        db.refresh(req)
+        return req
+
+    @staticmethod
+    def cancel(
+        db: Session,
+        req: GatePassRequest,
+        notes: Optional[str] = None,
+    ) -> GatePassRequest:
+        req.status = "CANCELLED"
+        if notes:
+            req.notes = f"{req.notes}\n[Ghi chú hủy]: {notes}" if req.notes else notes
+        req.updated_at = datetime.now()
         db.commit()
         db.refresh(req)
         return req
@@ -104,7 +119,7 @@ class GatePassRepository:
         count = 0
         for item in overdue_items:
             item.status = "OVERDUE"
-            item.updated_at = datetime.now(UTC)
+            item.updated_at = now
             count += 1
         if count > 0:
             db.commit()
@@ -130,8 +145,8 @@ class GatePassRepository:
         )
         if status:
             query = query.filter(GatePassRequest.status == status)
-        if department and department != "ALL":
-            query = query.filter(Worker.department.ilike(f"%{department}%"))
+        if department and department.strip().upper() != "ALL":
+            query = query.filter(func.lower(func.trim(Worker.department)) == department.strip().lower())
         if worker_id:
             query = query.filter(GatePassRequest.worker_id == worker_id)
         if work_date:

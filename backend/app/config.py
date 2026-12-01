@@ -12,7 +12,7 @@ class Settings(BaseSettings):
     DB_PORT: int = 3306
     DB_USER: str = "root"
     DB_PASSWORD: str = ""
-    DB_NAME: str = "safe_worker_db"
+    DB_NAME: str = "safe_worker"
 
     # AI Thresholds (for future integration)
     FACE_MATCH_THRESHOLD: float = 0.5

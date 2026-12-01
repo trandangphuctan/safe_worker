@@ -1,16 +1,18 @@
+import os
 from frontend.ui_frame import render_ui_frame
 
+
 def render_webcam_component(
-    backend_url: str = "http://127.0.0.1:8000/api/attendance/capture",
-    ppe_detect_url: str = "http://127.0.0.1:8000/api/ppe/detect",
+    backend_url: str = os.getenv("KIOSK_CAPTURE_URL", "http://127.0.0.1:8000/api/attendance/capture"),
+    ppe_detect_url: str = os.getenv("KIOSK_PPE_URL", "http://127.0.0.1:8000/api/ppe/detect"),
 ):
     """
-    Render HTML5/WebRTC Webcam component with:
-    - Live feed from existing camera
-    - Realtime YOLO11 PPE Detection HUD
-    - 3 action buttons: Vào ca (Check-in), Ra ca (Check-out), Tắt (Turn off)
-    - Live PPE Compliance display (ĐẠT / KHÔNG ĐẠT / Không có công nhân)
-    - Latency (ms) & FPS live meter
+    Render HTML5/WebRTC Kiosk Webcam component với:
+    - State machine 5 trạng thái: READY, SCANNING, VERIFYING, SUCCESS, FAILED
+    - Live feed & YOLO11 PPE Detection HUD (COMPLIANT / NON_COMPLIANT / UNKNOWN)
+    - Input mã công nhân (Phase 1 trước khi có ArcFace 1:N)
+    - Cooldown & chống bấm liên tục khi đang xác thực
+    - Xử lý lỗi webcam, timeout, backend offline, PPE FAIL/UNKNOWN rõ ràng
     """
     html_code = f"""
     <!DOCTYPE html>
@@ -34,16 +36,41 @@ def render_webcam_component(
                 overflow: visible;
             }}
 
+            .kiosk-state-bar {{
+                width: 100%;
+                max-width: 680px;
+                display: flex;
+                justify-content: space-between;
+                align-items: center;
+                background: #0f172a;
+                border: 1px solid #1e293b;
+                border-radius: 10px;
+                padding: 8px 14px;
+                margin-bottom: 10px;
+                font-size: 12px;
+            }}
+            .state-pill {{
+                padding: 3px 10px;
+                border-radius: 6px;
+                font-weight: 700;
+                letter-spacing: 0.03em;
+                font-size: 11px;
+            }}
+            .st-ready     {{ background: rgba(148, 163, 184, 0.16); color: #cbd5e1; border: 1px solid #475569; }}
+            .st-scanning  {{ background: rgba(56, 189, 248, 0.16);  color: #38bdf8; border: 1px solid #0284c7; }}
+            .st-verifying {{ background: rgba(245, 158, 11, 0.18);  color: #fbbf24; border: 1px solid #d97706; }}
+            .st-success   {{ background: rgba(16, 185, 129, 0.18);  color: #34d399; border: 1px solid #059669; }}
+            .st-failed    {{ background: rgba(239, 68, 68, 0.18);   color: #f87171; border: 1px solid #dc2626; }}
+
             .camera-container {{
                 position: relative;
                 width: 100%;
-                max-width: 640px;
+                max-width: 680px;
                 aspect-ratio: 4 / 3;
                 background-color: #090d16;
-                border: 2px solid #0284c7;
-                border-radius: 16px;
+                border: 2px solid #1e293b;
+                border-radius: 12px;
                 overflow: hidden;
-                box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.5);
                 display: flex;
                 justify-content: center;
                 align-items: center;
@@ -52,396 +79,301 @@ def render_webcam_component(
                 width: 100%;
                 height: 100%;
                 object-fit: cover;
-                transform: scaleX(-1); /* Lật gương cho tự nhiên */
+                transform: scaleX(-1);
             }}
-            /* Canvas vẽ overlay detection trực tiếp */
             #detectionCanvas {{
                 position: absolute;
-                top: 0;
-                left: 0;
-                width: 100%;
-                height: 100%;
+                top: 0; left: 0;
+                width: 100%; height: 100%;
                 pointer-events: none;
                 z-index: 8;
             }}
-            /* Màn hình khi camera tắt */
             .off-screen {{
                 position: absolute;
-                width: 100%;
-                height: 100%;
+                width: 100%; height: 100%;
                 background: #090d16;
                 display: flex;
                 flex-direction: column;
                 justify-content: center;
                 align-items: center;
-                color: #64748b;
+                padding: 20px;
+                text-align: center;
+                color: #94a3b8;
                 z-index: 15;
             }}
-            .off-screen .icon {{
-                font-size: 54px;
-                margin-bottom: 12px;
-                color: #475569;
-            }}
-            .off-screen .msg {{
-                font-size: 16px;
-                font-weight: 600;
-                color: #94a3b8;
-            }}
-            /* HUD AI Scanning Target */
+            .off-screen .msg {{ font-size: 16px; font-weight: 700; color: #e2e8f0; margin-bottom: 6px; }}
+            .off-screen .sub {{ font-size: 13px; color: #64748b; max-width: 440px; }}
+
             .hud-overlay {{
                 position: absolute;
-                top: 0; left: 0; right: 0; bottom: 0;
+                inset: 0;
                 pointer-events: none;
                 z-index: 10;
                 display: none;
             }}
             .live-badge {{
                 position: absolute;
-                top: 12px;
-                left: 12px;
+                top: 12px; left: 12px;
                 background: rgba(15, 23, 42, 0.88);
-                border: 1px solid #22c55e;
-                color: #22c55e;
-                font-size: 11px;
-                font-weight: 700;
+                border: 1px solid #10b981;
+                color: #34d399;
+                font-size: 11px; font-weight: 700;
                 padding: 4px 10px;
-                border-radius: 20px;
-                display: flex;
-                align-items: center;
-                gap: 6px;
+                border-radius: 6px;
+                display: flex; align-items: center; gap: 6px;
             }}
             .live-dot {{
-                width: 8px;
-                height: 8px;
-                background-color: #22c55e;
+                width: 7px; height: 7px;
+                background-color: #10b981;
                 border-radius: 50%;
                 animation: pulse 1.5s infinite;
             }}
             @keyframes pulse {{
-                0% {{ opacity: 1; transform: scale(1); }}
-                50% {{ opacity: 0.3; transform: scale(0.85); }}
-                100% {{ opacity: 1; transform: scale(1); }}
+                0%, 100% {{ opacity: 1; }}
+                50% {{ opacity: 0.35; }}
             }}
             .fps-badge {{
                 position: absolute;
-                top: 12px;
-                right: 12px;
+                top: 12px; right: 12px;
                 background: rgba(15, 23, 42, 0.88);
-                border: 1px solid #0284c7;
-                color: #38bdf8;
-                font-size: 11px;
-                font-weight: 600;
+                border: 1px solid #334155;
+                color: #cbd5e1;
+                font-size: 11px; font-weight: 600;
                 padding: 4px 10px;
-                border-radius: 20px;
-                display: flex;
-                align-items: center;
-                gap: 6px;
+                border-radius: 6px;
             }}
             .clock-badge {{
                 position: absolute;
-                top: 44px;
-                right: 12px;
+                top: 44px; right: 12px;
                 background: rgba(15, 23, 42, 0.88);
-                border: 1px solid rgba(56, 189, 248, 0.4);
-                color: #f1f5f9;
-                font-size: 11px;
-                font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-                font-weight: 600;
+                border: 1px solid #334155;
+                color: #e2e8f0;
+                font-size: 11px; font-weight: 600;
                 padding: 4px 10px;
-                border-radius: 20px;
-                display: flex;
-                align-items: center;
-                gap: 6px;
-                letter-spacing: 0.3px;
-                box-shadow: 0 2px 6px rgba(0,0,0,0.3);
+                border-radius: 6px;
+                font-variant-numeric: tabular-nums;
             }}
-            /* Banner PPE Status bar dưới đáy camera */
             .ppe-status-bar {{
                 position: absolute;
-                bottom: 0;
-                left: 0;
-                right: 0;
-                background: linear-gradient(180deg, rgba(15,23,42,0) 0%, rgba(15,23,42,0.95) 40%, rgba(15,23,42,0.98) 100%);
-                padding: 10px 14px;
+                bottom: 12px; left: 12px; right: 12px;
                 display: flex;
                 justify-content: space-between;
                 align-items: center;
-                z-index: 12;
+                gap: 8px;
+                flex-wrap: wrap;
             }}
             .ppe-pill {{
-                display: inline-flex;
-                align-items: center;
-                gap: 6px;
-                padding: 5px 12px;
-                border-radius: 8px;
+                padding: 6px 12px;
+                border-radius: 6px;
                 font-size: 12px;
                 font-weight: 700;
-                letter-spacing: 0.5px;
+                background: rgba(15, 23, 42, 0.9);
             }}
-            .ppe-pill-pass {{
-                background-color: rgba(16, 185, 129, 0.25);
-                border: 1px solid #10b981;
-                color: #34d399;
-            }}
-            .ppe-pill-fail {{
-                background-color: rgba(239, 68, 68, 0.25);
-                border: 1px solid #ef4444;
-                color: #f87171;
-            }}
-            .ppe-pill-unknown {{
-                background-color: rgba(245, 158, 11, 0.25);
-                border: 1px solid #f59e0b;
-                color: #fbbf24;
-            }}
-            .ppe-pill-none {{
-                background-color: rgba(100, 116, 139, 0.25);
-                border: 1px solid #64748b;
-                color: #cbd5e1;
-            }}
-            .ppe-indicators {{
-                display: flex;
-                gap: 8px;
-                font-size: 11px;
-                font-weight: 600;
-            }}
+            .ppe-pill-pass    {{ border: 1px solid #10b981; color: #34d399; }}
+            .ppe-pill-fail    {{ border: 1px solid #ef4444; color: #f87171; }}
+            .ppe-pill-unknown {{ border: 1px solid #f59e0b; color: #fbbf24; }}
+            .ppe-pill-none    {{ border: 1px solid #475569; color: #cbd5e1; }}
+
+            .ppe-indicators {{ display: flex; gap: 6px; }}
             .ppe-tag {{
-                padding: 3px 8px;
+                padding: 5px 10px;
                 border-radius: 6px;
-                display: flex;
-                align-items: center;
-                gap: 4px;
+                font-size: 12px;
+                font-weight: 600;
+                background: rgba(15, 23, 42, 0.9);
             }}
-            .ppe-tag-ok {{
-                background: rgba(16, 185, 129, 0.2);
-                border: 1px solid #10b981;
-                color: #6ee7b7;
-            }}
-            .ppe-tag-miss {{
-                background: rgba(239, 68, 68, 0.2);
-                border: 1px solid #ef4444;
-                color: #fca5a5;
-            }}
-            .ppe-tag-unknown {{
-                background: rgba(245, 158, 11, 0.2);
-                border: 1px solid #f59e0b;
-                color: #fcd34d;
-            }}
+            .ppe-tag-ok      {{ border: 1px solid #10b981; color: #34d399; }}
+            .ppe-tag-miss    {{ border: 1px solid #ef4444; color: #f87171; }}
+            .ppe-tag-unknown {{ border: 1px solid #f59e0b; color: #fbbf24; }}
+
             .flash-effect {{
-                position: absolute;
-                top: 0; left: 0; width: 100%; height: 100%;
-                background: white;
-                opacity: 0;
-                pointer-events: none;
-                z-index: 20;
+                position: absolute; inset: 0;
+                background: white; opacity: 0;
+                pointer-events: none; z-index: 20;
                 transition: opacity 0.15s ease-out;
             }}
-            /* Thanh điều khiển 3 nút */
-            .control-panel {{
-                margin-top: 14px;
-                display: flex;
-                gap: 12px;
+
+            .worker-bar {{
+                margin-top: 12px;
                 width: 100%;
-                max-width: 640px;
-                justify-content: center;
+                max-width: 680px;
+                display: flex;
+                gap: 10px;
+                align-items: center;
+                background: #0f172a;
+                border: 1px solid #1e293b;
+                border-radius: 10px;
+                padding: 10px 14px;
+            }}
+            .worker-bar label {{
+                font-size: 13px;
+                font-weight: 600;
+                color: #cbd5e1;
+                white-space: nowrap;
+            }}
+            .worker-bar input {{
+                flex: 1;
+                background: #020617;
+                border: 1px solid #334155;
+                border-radius: 8px;
+                padding: 8px 12px;
+                color: #f8fafc;
+                font-size: 14px;
+                font-weight: 600;
+                text-transform: uppercase;
+                outline: none;
+            }}
+            .worker-bar input:focus {{
+                border-color: #0284c7;
+            }}
+
+            .control-panel {{
+                margin-top: 10px;
+                width: 100%;
+                max-width: 680px;
+                display: flex;
+                gap: 10px;
             }}
             .btn {{
                 flex: 1;
-                padding: 12px 14px;
+                padding: 11px 14px;
                 font-size: 14px;
                 font-weight: 700;
                 border: none;
-                border-radius: 10px;
+                border-radius: 8px;
                 cursor: pointer;
-                transition: all 0.2s ease;
                 display: flex;
                 align-items: center;
                 justify-content: center;
-                gap: 8px;
-                box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.3);
+                gap: 6px;
+                transition: opacity 0.15s ease;
             }}
-            .btn:active {{
-                transform: scale(0.98);
-            }}
-            .btn-start {{
-                background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%);
-                color: #ffffff;
-            }}
-            .btn-start:hover {{
-                background: linear-gradient(135deg, #0369a1 0%, #075985 100%);
-            }}
-            .btn-checkin {{
-                background: linear-gradient(135deg, #10b981 0%, #059669 100%);
-                color: #ffffff;
-            }}
-            .btn-checkin:hover {{
-                background: linear-gradient(135deg, #059669 0%, #047857 100%);
-            }}
-            .btn-checkout {{
-                background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%);
-                color: #ffffff;
-            }}
-            .btn-checkout:hover {{
-                background: linear-gradient(135deg, #d97706 0%, #b45309 100%);
-            }}
-            .btn-stop {{
-                background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%);
-                color: #ffffff;
-            }}
-            .btn-stop:hover {{
-                background: linear-gradient(135deg, #dc2626 0%, #b91c1c 100%);
-            }}
-            /* Thẻ thông báo kết quả chụp */
+            .btn:disabled {{ opacity: 0.45; cursor: not-allowed; }}
+            .btn-start    {{ background: #0284c7; color: #ffffff; }}
+            .btn-checkin  {{ background: #059669; color: #ffffff; }}
+            .btn-checkout {{ background: #d97706; color: #ffffff; }}
+            .btn-stop     {{ background: #dc2626; color: #ffffff; }}
+
             .result-card {{
-                margin-top: 14px;
+                margin-top: 12px;
                 width: 100%;
-                max-width: 640px;
-                background-color: #1e293b;
+                max-width: 680px;
+                background-color: #0f172a;
                 border: 1px solid #334155;
-                border-radius: 12px;
+                border-radius: 10px;
                 padding: 12px 16px;
                 display: none;
                 align-items: center;
                 gap: 14px;
-                box-shadow: 0 4px 10px rgba(0,0,0,0.2);
             }}
+            .result-card.card-success {{ border-color: #10b981; }}
+            .result-card.card-failed  {{ border-color: #ef4444; }}
             .result-thumb {{
-                width: 65px;
-                height: 65px;
+                width: 68px; height: 68px;
                 border-radius: 8px;
                 object-fit: cover;
-                border: 2px solid #38bdf8;
+                border: 1px solid #334155;
                 transform: scaleX(-1);
             }}
             .result-badge {{
                 display: inline-block;
-                padding: 3px 10px;
+                padding: 2px 8px;
                 border-radius: 6px;
-                font-size: 11px;
-                font-weight: 700;
+                font-size: 11px; font-weight: 700;
                 margin-bottom: 4px;
             }}
-            .badge-checkin {{
-                background-color: rgba(16, 185, 129, 0.2);
-                color: #34d399;
-                border: 1px solid #10b981;
-            }}
-            .badge-checkout {{
-                background-color: rgba(245, 158, 11, 0.2);
-                color: #fbbf24;
-                border: 1px solid #f59e0b;
-            }}
-            .result-details {{
-                flex: 1;
-            }}
-            .result-title {{
-                font-size: 13px;
-                font-weight: 700;
-                color: #f8fafc;
-            }}
-            .result-time {{
-                font-size: 11px;
-                color: #94a3b8;
-            }}
-            .result-msg {{
-                font-size: 12px;
-                color: #38bdf8;
-                margin-top: 2px;
-            }}
+            .badge-checkin  {{ background: rgba(16, 185, 129, 0.18); color: #34d399; border: 1px solid #10b981; }}
+            .badge-checkout {{ background: rgba(245, 158, 11, 0.18); color: #fbbf24; border: 1px solid #f59e0b; }}
+            .result-details {{ flex: 1; }}
+            .result-title   {{ font-size: 14px; font-weight: 700; color: #f8fafc; }}
+            .result-time    {{ font-size: 11px; color: #94a3b8; margin-top: 2px; }}
+            .result-msg     {{ font-size: 13px; color: #cbd5e1; margin-top: 4px; line-height: 1.4; }}
         </style>
     </head>
     <body>
+        <div class="kiosk-state-bar">
+            <div>Trạng thái Kiosk: <span id="kioskStatePill" class="state-pill st-ready">READY</span></div>
+            <div id="kioskStateHint" style="color: #94a3b8;">Sẵn sàng — Bấm Bật Webcam để bắt đầu điểm danh</div>
+        </div>
+
         <div class="camera-container">
-            <!-- Màn hình tắt -->
             <div id="offScreen" class="off-screen">
-                <div class="icon">📷</div>
-                <div class="msg">Webcam đang ở trạng thái TẮT</div>
-                <div style="font-size: 13px; color: #64748b; margin-top: 4px;">Nhấn nút "Bật Webcam" bên dưới để kích hoạt.</div>
+                <div class="msg" id="offTitle">Webcam đang tắt</div>
+                <div class="sub" id="offSub">Nhấn "Bật Webcam" bên dưới và cấp quyền truy cập camera cho trình duyệt.</div>
             </div>
 
-            <!-- Video trực tiếp -->
             <video id="webcamVideo" autoplay playsinline muted></video>
-
-            <!-- Canvas vẽ Bounding Box realtime -->
             <canvas id="detectionCanvas"></canvas>
 
-            <!-- Lớp phủ HUD AI -->
             <div id="hudOverlay" class="hud-overlay">
                 <div class="live-badge">
                     <div class="live-dot"></div>
-                    <span>YOLO11 PPE LIVE</span>
+                    <span>PPE SCANNING LIVE</span>
                 </div>
-                <div id="fpsBadge" class="fps-badge">
-                    <span>⚡ 0 ms | 0 FPS</span>
-                </div>
-                <div id="clockBadge" class="clock-badge">
-                    <span>🕐 --:--:--</span>
-                </div>
-                
-                <!-- Thanh hiển thị trạng thái PPE -->
+                <div id="fpsBadge" class="fps-badge">⚡ 0 ms | 0 FPS</div>
+                <div id="clockBadge" class="clock-badge">--:--:--</div>
+
                 <div class="ppe-status-bar">
-                    <div id="ppePill" class="ppe-pill ppe-pill-none">
-                        <span>🔍 Đang quét...</span>
-                    </div>
+                    <div id="ppePill" class="ppe-pill ppe-pill-none">Đang căn chỉnh khung hình...</div>
                     <div class="ppe-indicators">
-                        <div id="tagHelmet" class="ppe-tag ppe-tag-miss">
-                            <span id="iconHelmet">❌</span> Mũ công nhân
+                        <div id="tagHelmet" class="ppe-tag ppe-tag-unknown">
+                            <span id="iconHelmet">❓</span> Mũ bảo hộ
                         </div>
-                        <div id="tagVest" class="ppe-tag ppe-tag-miss">
-                            <span id="iconVest">❌</span> Áo bảo hộ
+                        <div id="tagVest" class="ppe-tag ppe-tag-unknown">
+                            <span id="iconVest">❓</span> Áo bảo hộ
                         </div>
                     </div>
                 </div>
             </div>
 
-            <!-- Hiệu ứng flash khi chụp -->
             <div id="flashEffect" class="flash-effect"></div>
         </div>
 
-        <!-- Bảng điều khiển nút bấm -->
-        <div class="control-panel">
-            <!-- Nút bật ban đầu (khi camera tắt) -->
-            <button id="btnStart" class="btn btn-start" onclick="startCamera()">
-                <span>▶️</span> Bật Webcam
-            </button>
-
-            <!-- 3 nút yêu cầu (khi camera đang hoạt động) -->
-            <button id="btnCheckIn" class="btn btn-checkin" style="display: none;" onclick="captureAttendance('CHECK_IN')">
-                <span>🟢</span> Vào ca
-            </button>
-            <button id="btnCheckOut" class="btn btn-checkout" style="display: none;" onclick="captureAttendance('CHECK_OUT')">
-                <span>🔴</span> Ra ca
-            </button>
-            <button id="btnStop" class="btn btn-stop" style="display: none;" onclick="stopCamera()">
-                <span>⏹️</span> Tắt Webcam
-            </button>
+        <div class="worker-bar">
+            <label for="workerCodeInput">Mã công nhân:</label>
+            <input id="workerCodeInput" type="text" placeholder="Nhập mã công nhân (VD: CN001)" maxlength="50" />
         </div>
 
-        <!-- Thẻ hiển thị kết quả chụp -->
+        <div class="control-panel">
+            <button id="btnStart" class="btn btn-start" onclick="startCamera()">Bật Webcam</button>
+            <button id="btnCheckIn" class="btn btn-checkin" style="display: none;" onclick="captureAttendance('CHECK_IN')">Vào ca (CHECK IN)</button>
+            <button id="btnCheckOut" class="btn btn-checkout" style="display: none;" onclick="captureAttendance('CHECK_OUT')">Ra ca (CHECK OUT)</button>
+            <button id="btnStop" class="btn btn-stop" style="display: none;" onclick="stopCamera()">Tắt Webcam</button>
+        </div>
+
         <div id="resultCard" class="result-card">
             <img id="resultThumb" class="result-thumb" src="" alt="Snapshot" />
             <div class="result-details">
                 <div id="resultBadge" class="result-badge badge-checkin">VÀO CA</div>
                 <div id="resultTitle" class="result-title">Đã chụp ảnh chấm công</div>
                 <div id="resultTime" class="result-time">--:--:--</div>
-                <div id="resultMsg" class="result-msg">Đang kết nối nhận diện...</div>
+                <div id="resultMsg" class="result-msg">Đang xử lý...</div>
             </div>
         </div>
 
-        <!-- Canvas ẩn để capture frame gửi backend -->
         <canvas id="captureCanvas" style="display: none;"></canvas>
 
         <script>
             let videoStream = null;
             let detectInterval = null;
             let isDetecting = false;
+            let isVerifying = false;
+            let lastCaptureTs = 0;
+            const CLIENT_COOLDOWN_MS = 3000;
 
             const video = document.getElementById("webcamVideo");
             const offScreen = document.getElementById("offScreen");
+            const offTitle = document.getElementById("offTitle");
+            const offSub = document.getElementById("offSub");
             const hudOverlay = document.getElementById("hudOverlay");
             const flashEffect = document.getElementById("flashEffect");
             const canvas = document.getElementById("captureCanvas");
             const detectionCanvas = document.getElementById("detectionCanvas");
             const detCtx = detectionCanvas.getContext("2d");
+
+            const kioskStatePill = document.getElementById("kioskStatePill");
+            const kioskStateHint = document.getElementById("kioskStateHint");
+            const workerCodeInput = document.getElementById("workerCodeInput");
 
             const btnStart = document.getElementById("btnStart");
             const btnCheckIn = document.getElementById("btnCheckIn");
@@ -466,7 +398,6 @@ def render_webcam_component(
             const BACKEND_ENDPOINT = "{backend_url}";
             const PPE_ENDPOINT = "{ppe_detect_url}";
 
-            // Bảng màu cho các class
             const CLASS_COLORS = {{
                 "person": "#f59e0b",
                 "helmet": "#10b981",
@@ -475,7 +406,28 @@ def render_webcam_component(
                 "no_vest": "#f43f5e"
             }};
 
-            // 1. Mở Webcam
+            function setKioskState(state, hintText) {{
+                const clsMap = {{
+                    "READY": "state-pill st-ready",
+                    "SCANNING": "state-pill st-scanning",
+                    "VERIFYING": "state-pill st-verifying",
+                    "SUCCESS": "state-pill st-success",
+                    "FAILED": "state-pill st-failed"
+                }};
+                if (kioskStatePill) {{
+                    kioskStatePill.className = clsMap[state] || "state-pill st-ready";
+                    kioskStatePill.textContent = state;
+                }}
+                if (kioskStateHint && hintText) {{
+                    kioskStateHint.textContent = hintText;
+                }}
+            }}
+
+            function setActionButtonsDisabled(disabled) {{
+                btnCheckIn.disabled = disabled;
+                btnCheckOut.disabled = disabled;
+            }}
+
             async function startCamera() {{
                 try {{
                     const stream = await navigator.mediaDevices.getUserMedia({{
@@ -494,9 +446,6 @@ def render_webcam_component(
                         const vH = video.videoHeight || 480;
                         detectionCanvas.width = vW;
                         detectionCanvas.height = vH;
-
-                        // Căn chỉnh aspect-ratio container theo đúng camera (16:9 hoặc 4:3)
-                        // Giúp khung Bounding Box của YOLO khớp 100% vị trí thực tế trên cơ thể
                         if (typeof document.querySelector === "function") {{
                             const container = document.querySelector(".camera-container");
                             if (container && vW > 0 && vH > 0) {{
@@ -507,21 +456,23 @@ def render_webcam_component(
 
                     offScreen.style.display = "none";
                     hudOverlay.style.display = "block";
-
-                    // Chuyển đổi hiển thị nút bấm
                     btnStart.style.display = "none";
                     btnCheckIn.style.display = "flex";
                     btnCheckOut.style.display = "flex";
                     btnStop.style.display = "flex";
+                    setActionButtonsDisabled(false);
+                    setKioskState("SCANNING", "Đứng ngay ngắn trước camera để kiểm tra bảo hộ PPE");
 
-                    // Bắt đầu vòng lặp Realtime PPE Detection (~3-4 FPS để tối ưu CPU)
                     startRealtimePPEDetection();
                 }} catch (err) {{
-                    alert("Không thể truy cập Webcam: " + (err.message || "Vui lòng cấp quyền truy cập camera cho trình duyệt."));
+                    const errText = err.message || "Vui lòng cấp quyền truy cập camera cho trình duyệt.";
+                    setKioskState("FAILED", "Lỗi camera: " + errText);
+                    if (offTitle) offTitle.textContent = "Không thể mở Webcam";
+                    if (offSub) offSub.textContent = errText;
+                    alert("Không thể truy cập Webcam: " + errText);
                 }}
             }}
 
-            // 2. Tắt Webcam
             function stopCamera() {{
                 if (detectInterval) {{
                     clearInterval(detectInterval);
@@ -536,31 +487,34 @@ def render_webcam_component(
                 hudOverlay.style.display = "none";
                 detCtx.clearRect(0, 0, detectionCanvas.width, detectionCanvas.height);
 
-                // Đổi hiển thị nút bấm
                 btnStart.style.display = "flex";
                 btnCheckIn.style.display = "none";
                 btnCheckOut.style.display = "none";
                 btnStop.style.display = "none";
+                isDetecting = false;
+                isVerifying = false;
+                if (offTitle) offTitle.textContent = "Webcam đang tắt";
+                if (offSub) offSub.textContent = 'Nhấn "Bật Webcam" bên dưới và cấp quyền truy cập camera cho trình duyệt.';
+                setKioskState("READY", "Sẵn sàng — Bấm Bật Webcam để bắt đầu điểm danh");
             }}
 
-            // 3. Vòng lặp Realtime PPE Detection
             function startRealtimePPEDetection() {{
                 if (detectInterval) clearInterval(detectInterval);
                 detectInterval = setInterval(async () => {{
-                    if (!videoStream || isDetecting || video.readyState < 2) return;
+                    updateWebcamClock();
+                    if (!videoStream || isDetecting || isVerifying || video.readyState < 2) return;
                     isDetecting = true;
                     try {{
                         await performPPEDetection();
                     }} catch (e) {{
-                        console.warn("PPE detect error:", e);
                         ppePill.className = "ppe-pill ppe-pill-fail";
-                        ppePill.innerHTML = "<span>⚠️ Chưa bật Backend (port 8000)</span>";
-                        fpsBadge.textContent = "⚡ Mất kết nối API";
+                        ppePill.textContent = "Mất kết nối tới Backend (port 8000)";
+                        fpsBadge.textContent = "API Offline";
                         detCtx.clearRect(0, 0, detectionCanvas.width, detectionCanvas.height);
                     }} finally {{
                         isDetecting = false;
                     }}
-                }}, 300); // 300ms (~3.3 FPS)
+                }}, 350);
             }}
 
             async function performPPEDetection() {{
@@ -570,7 +524,6 @@ def render_webcam_component(
                 canvas.height = height;
 
                 const ctx = canvas.getContext("2d");
-                // Vẽ frame gốc (không lật ngang ở đây vì backend cần tọa độ chuẩn)
                 ctx.drawImage(video, 0, 0, width, height);
                 const dataUrl = canvas.toDataURL("image/jpeg", 0.7);
 
@@ -583,21 +536,16 @@ def render_webcam_component(
 
                 if (!res.ok) {{
                     ppePill.className = "ppe-pill ppe-pill-fail";
-                    ppePill.innerHTML = "<span>⚠️ Lỗi Backend (HTTP " + res.status + ")</span>";
-                    fpsBadge.textContent = "⚡ API Error";
+                    ppePill.textContent = "Lỗi Backend PPE (HTTP " + res.status + ")";
+                    fpsBadge.textContent = "API Error";
                     detCtx.clearRect(0, 0, detectionCanvas.width, detectionCanvas.height);
                     return;
                 }}
                 const data = await res.json();
-                const totalTime = Math.round(performance.now() - startTime);
+                const totalTime = Math.max(1, Math.round(performance.now() - startTime));
+                fpsBadge.textContent = "⚡ " + (data.inference_time_ms || totalTime) + " ms | " + (data.fps || Math.round(1000 / totalTime)) + " FPS";
 
-                // Cập nhật FPS badge
-                fpsBadge.textContent = "⚡ " + (data.inference_time_ms || totalTime) + " ms | " + (data.fps || Math.round(1000/totalTime)) + " FPS";
-
-                // Cập nhật trạng thái PPE
                 updatePPEStatusUI(data);
-
-                // Vẽ Bounding Boxes lên Canvas
                 drawDetections(data.detections || [], width, height);
             }}
 
@@ -605,24 +553,27 @@ def render_webcam_component(
                 const ovStatus = data.overall_status || data.status;
                 if (ovStatus === "PASS") {{
                     ppePill.className = "ppe-pill ppe-pill-pass";
-                    ppePill.innerHTML = "<span>🛡️ PPE: ĐẠT</span>";
+                    ppePill.textContent = "PPE: ĐẠT CHUẨN AN TOÀN";
+                    if (!isVerifying) setKioskState("SCANNING", "Phát hiện đủ Mũ & Áo bảo hộ — Sẵn sàng bấm Vào ca / Ra ca");
                 }} else if (ovStatus === "FAIL") {{
                     ppePill.className = "ppe-pill ppe-pill-fail";
-                    ppePill.innerHTML = "<span>⚠️ PPE: KHÔNG ĐẠT</span>";
+                    ppePill.textContent = "PPE: KHÔNG ĐẠT (THIẾU ĐỒ BẢO HỘ)";
+                    if (!isVerifying) setKioskState("SCANNING", "Thiếu mũ hoặc áo bảo hộ — Vui lòng trang bị đầy đủ trước khi Vào ca");
                 }} else if (ovStatus === "UNKNOWN" && data.workers_count > 0) {{
                     ppePill.className = "ppe-pill ppe-pill-unknown";
-                    ppePill.innerHTML = "<span>⚠️ " + (data.status_message || "Chưa xác định") + "</span>";
+                    ppePill.textContent = data.status_message || "PPE: CHƯA ĐỦ BẰNG CHỨNG (UNKNOWN)";
+                    if (!isVerifying) setKioskState("SCANNING", "Vui lòng đứng thẳng, đủ sáng và không cắt mép đầu");
                 }} else {{
                     ppePill.className = "ppe-pill ppe-pill-none";
-                    ppePill.innerHTML = "<span>👤 " + (data.status_message || "Không phát hiện công nhân") + "</span>";
+                    ppePill.textContent = data.status_message || "Chưa phát hiện công nhân trong khung hình";
+                    if (!isVerifying) setKioskState("SCANNING", "Đứng trước camera để hệ thống nhận diện");
                 }}
 
-                // Trạng thái Mũ (Helmet)
                 const hStatus = data.helmet_status;
                 if (hStatus === "COMPLIANT" || (data.helmet && !hStatus)) {{
                     tagHelmet.className = "ppe-tag ppe-tag-ok";
                     iconHelmet.textContent = "✅";
-                }} else if (hStatus === "NON_COMPLIANT" || (data.helmet === false && hStatus === "NON_COMPLIANT")) {{
+                }} else if (hStatus === "NON_COMPLIANT") {{
                     tagHelmet.className = "ppe-tag ppe-tag-miss";
                     iconHelmet.textContent = "❌";
                 }} else {{
@@ -630,12 +581,11 @@ def render_webcam_component(
                     iconHelmet.textContent = "❓";
                 }}
 
-                // Trạng thái Áo (Safety Vest)
                 const vStatus = data.vest_status;
                 if (vStatus === "COMPLIANT" || (data.safety_vest && !vStatus)) {{
                     tagVest.className = "ppe-tag ppe-tag-ok";
                     iconVest.textContent = "✅";
-                }} else if (vStatus === "NON_COMPLIANT" || (data.safety_vest === false && vStatus === "NON_COMPLIANT")) {{
+                }} else if (vStatus === "NON_COMPLIANT") {{
                     tagVest.className = "ppe-tag ppe-tag-miss";
                     iconVest.textContent = "❌";
                 }} else {{
@@ -656,7 +606,6 @@ def render_webcam_component(
                     const cls = det.class;
                     const conf = Math.round(det.confidence * 100);
 
-                    // Vì thẻ video có scaleX(-1) để soi gương, canvas cũng cần lật trục X tương ứng
                     const x1 = (vidW - rawX2) * scaleX;
                     const x2 = (vidW - rawX1) * scaleX;
                     const dy1 = y1 * scaleY;
@@ -665,14 +614,12 @@ def render_webcam_component(
                     const boxH = dy2 - dy1;
 
                     const color = CLASS_COLORS[cls] || "#38bdf8";
-
-                    // Vẽ viền hộp
                     detCtx.strokeStyle = color;
                     detCtx.lineWidth = cls === "person" ? 3 : 2;
                     detCtx.strokeRect(x1, dy1, boxW, boxH);
 
                     const CLASS_LABELS = {{
-                        "helmet": "Mũ công nhân",
+                        "helmet": "Mũ bảo hộ",
                         "safety_vest": "Áo bảo hộ",
                         "no_helmet": "Không mũ",
                         "no_vest": "Không áo",
@@ -686,21 +633,41 @@ def render_webcam_component(
 
                     detCtx.fillStyle = color;
                     detCtx.fillRect(x1, Math.max(dy1 - tagH, 0), tagW, tagH);
-
                     detCtx.fillStyle = "#ffffff";
                     detCtx.fillText(labelText, x1 + 4, Math.max(dy1 - 4, 12));
                 }});
             }}
 
-            // 4. Chụp ảnh Chấm công (Vào ca / Ra ca)
             function captureAttendance(actionType) {{
-                if (!videoStream) return;
+                if (!videoStream || isVerifying) return;
 
-                // Hiệu ứng flash khi chụp
+                const codeVal = (workerCodeInput ? workerCodeInput.value : "").trim().toUpperCase();
+                if (!codeVal) {{
+                    setKioskState("FAILED", "Vui lòng nhập Mã công nhân trước khi bấm chấm công");
+                    resultCard.style.display = "flex";
+                    resultCard.className = "result-card card-failed";
+                    resultBadge.textContent = "THIẾU MÃ CÔNG NHÂN";
+                    resultBadge.className = "result-badge badge-checkout";
+                    resultTitle.textContent = "Chưa nhập mã công nhân";
+                    resultTime.textContent = new Date().toLocaleTimeString("vi-VN");
+                    resultMsg.textContent = "Vui lòng nhập Mã công nhân (VD: CN001) vào ô bên trên rồi thử lại.";
+                    return;
+                }}
+
+                const nowMs = Date.now();
+                if (nowMs - lastCaptureTs < CLIENT_COOLDOWN_MS) {{
+                    const waitSec = ((CLIENT_COOLDOWN_MS - (nowMs - lastCaptureTs)) / 1000).toFixed(1);
+                    setKioskState("FAILED", "Thao tác quá nhanh — chờ " + waitSec + "s");
+                    return;
+                }}
+
+                isVerifying = true;
+                lastCaptureTs = nowMs;
+                setActionButtonsDisabled(true);
+                setKioskState("VERIFYING", "Đang xác thực mã công nhân " + codeVal + " và kiểm tra PPE...");
+
                 flashEffect.style.opacity = "0.85";
-                setTimeout(() => {{
-                    flashEffect.style.opacity = "0";
-                }}, 150);
+                setTimeout(() => {{ flashEffect.style.opacity = "0"; }}, 150);
 
                 const width = video.videoWidth || 640;
                 const height = video.videoHeight || 480;
@@ -711,58 +678,82 @@ def render_webcam_component(
                 ctx.translate(width, 0);
                 ctx.scale(-1, 1);
                 ctx.drawImage(video, 0, 0, width, height);
-
                 const dataUrl = canvas.toDataURL("image/jpeg", 0.92);
 
                 const now = new Date();
                 const timeString = now.toLocaleTimeString("vi-VN") + " - " + now.toLocaleDateString("vi-VN");
-
                 resultThumb.src = dataUrl;
                 resultTime.textContent = "Thời gian: " + timeString;
+                resultCard.style.display = "flex";
+                resultCard.className = "result-card";
 
                 if (actionType === "CHECK_IN") {{
-                    resultBadge.textContent = "🟢 VÀO CA (CHECK-IN)";
+                    resultBadge.textContent = "VÀO CA (CHECK IN)";
                     resultBadge.className = "result-badge badge-checkin";
-                    resultTitle.textContent = "Đã chụp ảnh Vào ca";
-                    resultMsg.textContent = "Gửi ảnh kiểm tra đồ bảo hộ PPE...";
+                    resultTitle.textContent = "Đang xác thực Vào ca: " + codeVal;
                 }} else {{
-                    resultBadge.textContent = "🔴 RA CA (CHECK-OUT)";
+                    resultBadge.textContent = "RA CA (CHECK OUT)";
                     resultBadge.className = "result-badge badge-checkout";
-                    resultTitle.textContent = "Đã chụp ảnh Ra ca";
-                    resultMsg.textContent = "Ghi nhận giờ kết thúc ca làm việc...";
+                    resultTitle.textContent = "Đang xác thực Ra ca: " + codeVal;
                 }}
+                resultMsg.textContent = "Đang gửi ảnh lên máy chủ kiểm tra PPE và ghi nhận...";
 
-                resultCard.style.display = "flex";
-                sendToBackend(actionType, dataUrl);
+                sendToBackend(codeVal, actionType, dataUrl);
             }}
 
-            async function sendToBackend(actionType, base64Image) {{
+            async function sendToBackend(workerCode, actionType, base64Image) {{
+                const controller = new AbortController();
+                const timeoutId = setTimeout(() => controller.abort(), 15000);
                 try {{
                     const response = await fetch(BACKEND_ENDPOINT, {{
                         method: "POST",
                         headers: {{ "Content-Type": "application/json" }},
                         body: JSON.stringify({{
+                            worker_code: workerCode,
                             action_type: actionType,
                             image_base64: base64Image
-                        }})
+                        }}),
+                        signal: controller.signal
                     }});
+                    clearTimeout(timeoutId);
 
-                    if (response.ok) {{
-                        const resData = await response.json();
+                    let resData = null;
+                    try {{ resData = await response.json(); }} catch (e) {{}}
+
+                    if (response.ok && resData) {{
                         if (resData.success) {{
-                            resultMsg.innerHTML = "✅ " + resData.message + "<br><span style='font-size: 11px; color: #94a3b8;'>Đã lưu: " + resData.image_filename + "</span>";
+                            setKioskState("SUCCESS", "Ghi nhận thành công cho " + (resData.worker_name || workerCode));
+                            resultCard.className = "result-card card-success";
+                            resultTitle.textContent = (resData.worker_name || "") + " (" + (resData.worker_code || workerCode) + ")";
+                            resultMsg.textContent = resData.message + " | PPE: " + (resData.overall_status || "PASS");
                         }} else {{
-                            resultMsg.innerHTML = "<span style='color: #f87171; font-weight: 700;'>⛔ " + resData.message + "</span><br><span style='font-size: 11px; color: #94a3b8;'>Snapshot: " + resData.image_filename + "</span>";
+                            setKioskState("FAILED", resData.message || "Chưa đạt điều kiện chấm công");
+                            resultCard.className = "result-card card-failed";
+                            resultTitle.textContent = (resData.worker_name || workerCode) + " — Không đạt";
+                            resultMsg.textContent = resData.message + " (PPE: " + (resData.overall_status || "UNKNOWN") + ")";
                         }}
                     }} else {{
-                        resultMsg.textContent = "⚠️ Đã chụp ảnh nhưng không thể lưu lên máy chủ (Mã: " + response.status + ")";
+                        const detail = (resData && resData.detail) ? resData.detail : ("Lỗi máy chủ (HTTP " + response.status + ")");
+                        setKioskState("FAILED", detail);
+                        resultCard.className = "result-card card-failed";
+                        resultTitle.textContent = "Xác thực thất bại (" + response.status + ")";
+                        resultMsg.textContent = detail;
                     }}
                 }} catch (e) {{
-                    resultMsg.textContent = "⚠️ Không thể kết nối tới Backend. Ảnh đã chụp thành công trên máy khách.";
+                    clearTimeout(timeoutId);
+                    const errTxt = (e && e.name === "AbortError")
+                        ? "Kết nối máy chủ quá thời gian chờ (Timeout)."
+                        : "Không thể kết nối tới Backend. Vui lòng kiểm tra máy chủ API (port 8000).";
+                    setKioskState("FAILED", errTxt);
+                    resultCard.className = "result-card card-failed";
+                    resultTitle.textContent = "Lỗi kết nối máy chủ";
+                    resultMsg.textContent = errTxt;
+                }} finally {{
+                    isVerifying = false;
+                    setActionButtonsDisabled(false);
                 }}
             }}
 
-            // 5. Đồng hồ thời gian thực ở góc webcam
             function updateWebcamClock() {{
                 const now = new Date();
                 const timeStr = now.toLocaleTimeString("vi-VN", {{
@@ -772,7 +763,7 @@ def render_webcam_component(
                     second: "2-digit"
                 }});
                 if (clockBadge) {{
-                    clockBadge.innerHTML = "<span>🕐 " + timeStr + "</span>";
+                    clockBadge.textContent = "🕐 " + timeStr;
                 }}
             }}
             updateWebcamClock();
@@ -781,4 +772,4 @@ def render_webcam_component(
     </html>
     """
 
-    render_ui_frame(html_code, fallback_height=690)
+    render_ui_frame(html_code, fallback_height=760)

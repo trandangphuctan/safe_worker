@@ -1,6 +1,6 @@
 """
-Worker Service - Business logic cho quản lý công nhân.
-Hỗ trợ cả Admin và HR (có thể lọc theo phạm vi phòng ban).
+Worker Service - Business logic cho quản lý công nhân và quy trình chuẩn bị đăng ký khuôn mặt.
+Hỗ trợ phân quyền chặt chẽ theo phạm vi phòng ban của HR.
 """
 
 import base64
@@ -8,21 +8,41 @@ import logging
 import os
 import re
 from datetime import datetime
+from io import BytesIO
 from typing import Tuple, Optional, List
 
+import cv2
+import numpy as np
+from PIL import Image as _PILImage
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
 from backend.app.config import settings
+from backend.app.models.department import Department
+from backend.app.models.work_area import WorkArea
 from backend.app.models.worker import Worker
 from backend.app.repositories.worker_repository import worker_repository
-from backend.app.schemas.worker import WorkerCreateRequest, WorkerUpdateRequest
+from backend.app.schemas.worker import (
+    WorkerCreateRequest,
+    WorkerUpdateRequest,
+    FacePoseFrameInput,
+    FacePoseQualityResult,
+    FaceRegistrationPrepareResponse,
+    VALID_WORKER_STATUSES,
+    VALID_POSE_TYPES,
+)
 
 logger = logging.getLogger(__name__)
 
 
 class WorkerService:
     """Business logic service cho quản lý công nhân."""
+
+    MIN_FACE_FRAME_WIDTH = 160
+    MIN_FACE_FRAME_HEIGHT = 160
+    MIN_BLUR_VARIANCE = 20.0
+    MIN_BRIGHTNESS = 30.0
+    MAX_BRIGHTNESS = 235.0
 
     @staticmethod
     def _validate_phone(phone: Optional[str]) -> bool:
@@ -34,51 +54,101 @@ class WorkerService:
         return bool(re.match(pattern, phone_clean))
 
     @staticmethod
-    def _save_face_image(worker_code: str, image_base64: str) -> str:
-        """Lưu ảnh khuôn mặt từ base64 vào thư mục storage/workers/."""
+    def _decode_image_bytes(image_base64: str) -> bytes:
+        img_str = image_base64.strip()
+        if "," in img_str:
+            img_str = img_str.split(",", 1)[1]
         try:
-            img_str = image_base64
-            if "," in img_str:
-                img_str = img_str.split(",")[1]
-
             image_bytes = base64.b64decode(img_str)
-
-            if len(image_bytes) < 100:
-                raise ValueError("Dữ liệu ảnh quá nhỏ, không hợp lệ.")
-
-            from io import BytesIO
-            from PIL import Image as _PILImage
-            try:
-                with _PILImage.open(BytesIO(image_bytes)) as pil_img:
-                    pil_img.verify()
-            except Exception:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Dữ liệu ảnh không đúng định dạng hình ảnh hợp lệ."
-                )
-
-            os.makedirs(settings.WORKER_IMAGE_PATH, exist_ok=True)
-            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            filename = f"{worker_code}_{timestamp}.jpg"
-            file_path = os.path.join(settings.WORKER_IMAGE_PATH, filename)
-
-            with open(file_path, "wb") as f:
-                f.write(image_bytes)
-
-            logger.info(f"[WorkerService] Đã lưu ảnh công nhân: {file_path}")
-            return f"{settings.WORKER_IMAGE_PATH}/{filename}".replace("\\", "/")
-
-        except base64.binascii.Error:
+        except Exception:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Dữ liệu ảnh base64 không hợp lệ."
+                detail="Dữ liệu ảnh base64 không hợp lệ.",
             )
-        except Exception as e:
-            logger.error(f"[WorkerService] Lỗi lưu ảnh: {e}")
+        if len(image_bytes) < 100:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Dữ liệu ảnh quá nhỏ, không hợp lệ.",
+            )
+        try:
+            with _PILImage.open(BytesIO(image_bytes)) as pil_img:
+                pil_img.verify()
+        except Exception:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Dữ liệu ảnh không đúng định dạng hình ảnh hợp lệ.",
+            )
+        return image_bytes
+
+    @classmethod
+    def _save_face_image(cls, worker_code: str, image_base64: str, subfolder: str = "", prefix: str = "") -> str:
+        """Lưu ảnh khuôn mặt từ base64 vào thư mục storage/workers/."""
+        image_bytes = cls._decode_image_bytes(image_base64)
+        target_dir = os.path.join(settings.WORKER_IMAGE_PATH, subfolder) if subfolder else settings.WORKER_IMAGE_PATH
+        os.makedirs(target_dir, exist_ok=True)
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:19]
+        name_part = f"{prefix}_{timestamp}" if prefix else f"{worker_code}_{timestamp}"
+        filename = f"{name_part}.jpg"
+        file_path = os.path.join(target_dir, filename)
+        try:
+            with open(file_path, "wb") as f:
+                f.write(image_bytes)
+        except OSError as e:
+            logger.error(f"[WorkerService] Lỗi ghi file ảnh: {e}")
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="Không thể lưu ảnh công nhân."
+                detail="Không thể lưu ảnh công nhân.",
             )
+        rel_path = os.path.join(settings.WORKER_IMAGE_PATH, subfolder, filename) if subfolder else os.path.join(settings.WORKER_IMAGE_PATH, filename)
+        return rel_path.replace("\\", "/")
+
+    @staticmethod
+    def _validate_department_and_area(
+        db: Session,
+        department: Optional[str],
+        work_area: Optional[str],
+    ) -> Tuple[Optional[str], Optional[str]]:
+        """Kiểm tra phòng ban và khu vực hợp lệ với danh mục nếu danh mục đã được cấu hình."""
+        dept_val = department.strip() if department and department.strip() else None
+        area_val = work_area.strip() if work_area and work_area.strip() else None
+
+        if dept_val is not None:
+            active_depts = db.query(Department).filter(Department.status == "ACTIVE").all()
+            if active_depts:
+                matched = next(
+                    (
+                        d for d in active_depts
+                        if d.name.strip().lower() == dept_val.lower()
+                        or d.code.strip().lower() == dept_val.lower()
+                    ),
+                    None,
+                )
+                if not matched:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=f"Phòng ban '{dept_val}' không tồn tại hoặc đã ngừng hoạt động.",
+                    )
+                dept_val = matched.name
+
+        if area_val is not None:
+            active_areas = db.query(WorkArea).filter(WorkArea.status == "ACTIVE").all()
+            if active_areas:
+                matched_area = next(
+                    (
+                        a for a in active_areas
+                        if a.name.strip().lower() == area_val.lower()
+                        or a.code.strip().lower() == area_val.lower()
+                    ),
+                    None,
+                )
+                if not matched_area:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=f"Khu vực làm việc '{area_val}' không tồn tại hoặc đã ngừng hoạt động.",
+                    )
+                area_val = matched_area.name
+
+        return dept_val, area_val
 
     def register_worker(self, db: Session, data: WorkerCreateRequest) -> Worker:
         """Đăng ký công nhân mới."""
@@ -96,18 +166,17 @@ class WorkerService:
                 detail="Vui lòng nhập họ tên."
             )
 
-        department = data.department.strip() if data.department else None
+        worker_status = (data.status or "ACTIVE").strip().upper()
+        if worker_status not in VALID_WORKER_STATUSES:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Trạng thái công nhân không hợp lệ. Chỉ chấp nhận: {', '.join(VALID_WORKER_STATUSES)}.",
+            )
 
         if data.phone and not self._validate_phone(data.phone):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Số điện thoại không hợp lệ (ví dụ: 0901234567)."
-            )
-
-        if not data.face_image_base64 or not data.face_image_base64.strip():
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Vui lòng chụp ảnh công nhân."
             )
 
         existing = worker_repository.get_by_worker_code(db, worker_code)
@@ -117,8 +186,11 @@ class WorkerService:
                 detail="Mã công nhân đã tồn tại."
             )
 
-        face_image_path = self._save_face_image(worker_code, data.face_image_base64)
-        face_embedding_json = None
+        department, work_area = self._validate_department_and_area(db, data.department, data.work_area)
+
+        face_image_path = None
+        if data.face_image_base64 and data.face_image_base64.strip():
+            face_image_path = self._save_face_image(worker_code, data.face_image_base64)
 
         worker = worker_repository.create(
             db=db,
@@ -128,12 +200,13 @@ class WorkerService:
             gender=data.gender if data.gender else None,
             phone=data.phone.strip() if data.phone else None,
             department=department,
-            work_area=data.work_area.strip() if data.work_area else None,
+            work_area=work_area,
             position=data.position.strip() if data.position else None,
             hire_date=data.hire_date,
             face_image=face_image_path,
-            face_embedding=face_embedding_json,
-            status=data.status or "ACTIVE"
+            face_embedding=None,
+            face_registration_status="NOT_REGISTERED",
+            status=worker_status,
         )
 
         logger.info(f"[WorkerService] Đã đăng ký công nhân: {worker_code} - {full_name}")
@@ -163,24 +236,41 @@ class WorkerService:
         self,
         db: Session,
         department: Optional[str] = None,
+        work_area: Optional[str] = None,
+        status: Optional[str] = None,
+        face_registration_status: Optional[str] = None,
+        search: Optional[str] = None,
         skip: int = 0,
         limit: int = 100,
     ) -> Tuple[List[Worker], int]:
-        """Lấy danh sách công nhân."""
-        return worker_repository.get_all(db, department=department, skip=skip, limit=limit)
+        """Lấy danh sách công nhân kèm tìm kiếm, lọc và phân trang."""
+        return worker_repository.get_all(
+            db,
+            department=department,
+            work_area=work_area,
+            status=status,
+            face_registration_status=face_registration_status,
+            search=search,
+            skip=skip,
+            limit=limit,
+        )
 
     def update_worker(self, db: Session, worker_id: int, data: WorkerUpdateRequest) -> Worker:
-        """Cập nhật thông tin công nhân."""
+        """Cập nhật thông tin công nhân. Khóa công nhân KHÔNG xóa dữ liệu sinh trắc học."""
         worker = self.get_worker(db, worker_id)
-
         update_data = {}
+        allow_none = set()
 
         if data.full_name is not None:
-            update_data["full_name"] = data.full_name.strip()
+            fn = data.full_name.strip()
+            if not fn:
+                raise HTTPException(status_code=400, detail="Họ tên không được để trống.")
+            update_data["full_name"] = fn
         if data.date_of_birth is not None:
             update_data["date_of_birth"] = data.date_of_birth
         if data.gender is not None:
-            update_data["gender"] = data.gender
+            update_data["gender"] = data.gender or None
+            allow_none.add("gender")
         if data.phone is not None:
             if data.phone and not self._validate_phone(data.phone):
                 raise HTTPException(
@@ -188,24 +278,210 @@ class WorkerService:
                     detail="Số điện thoại không hợp lệ."
                 )
             update_data["phone"] = data.phone.strip() if data.phone else None
-        if data.department is not None:
-            update_data["department"] = data.department.strip() if data.department else None
-        if data.work_area is not None:
-            update_data["work_area"] = data.work_area.strip() if data.work_area else None
+            allow_none.add("phone")
+
+        if data.department is not None or data.work_area is not None:
+            dept_chk = data.department if data.department is not None else worker.department
+            area_chk = data.work_area if data.work_area is not None else worker.work_area
+            v_dept, v_area = self._validate_department_and_area(db, dept_chk, area_chk)
+            if data.department is not None:
+                update_data["department"] = v_dept
+                allow_none.add("department")
+            if data.work_area is not None:
+                update_data["work_area"] = v_area
+                allow_none.add("work_area")
+
         if data.position is not None:
-            update_data["position"] = data.position.strip() if data.position else None
+            update_data["position"] = data.position.strip() if data.position.strip() else None
+            allow_none.add("position")
         if data.hire_date is not None:
             update_data["hire_date"] = data.hire_date
         if data.status is not None:
-            update_data["status"] = data.status
+            st_val = data.status.strip().upper()
+            if st_val not in VALID_WORKER_STATUSES:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Trạng thái công nhân không hợp lệ.",
+                )
+            update_data["status"] = st_val
 
-        if data.face_image_base64:
+        if data.face_image_base64 and data.face_image_base64.strip():
             face_image_path = self._save_face_image(worker.worker_code, data.face_image_base64)
             update_data["face_image"] = face_image_path
 
-        worker = worker_repository.update(db, worker, update_data)
+        worker = worker_repository.update(db, worker, update_data, allow_none_keys=allow_none)
         logger.info(f"[WorkerService] Đã cập nhật công nhân ID={worker_id}")
         return worker
+
+    def _evaluate_frame_quality(self, image_bytes: bytes) -> Tuple[int, int, float, float, bool, str]:
+        """Kiểm tra chất lượng ảnh thực tế bằng OpenCV (kích thước, độ nét Laplacian, độ sáng)."""
+        arr = np.frombuffer(image_bytes, dtype=np.uint8)
+        img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+        if img is None:
+            return 0, 0, 0.0, 0.0, False, "Không thể giải mã khung hình OpenCV."
+
+        h, w = img.shape[:2]
+        gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+        blur_score = float(cv2.Laplacian(gray, cv2.CV_64F).var())
+        brightness = float(gray.mean())
+
+        if w < self.MIN_FACE_FRAME_WIDTH or h < self.MIN_FACE_FRAME_HEIGHT:
+            return (
+                w, h, blur_score, brightness, False,
+                f"Độ phân giải quá thấp ({w}x{h}), yêu cầu tối thiểu {self.MIN_FACE_FRAME_WIDTH}x{self.MIN_FACE_FRAME_HEIGHT}."
+            )
+        if brightness < self.MIN_BRIGHTNESS:
+            return w, h, blur_score, brightness, False, f"Ảnh quá tối (độ sáng {brightness:.1f} < {self.MIN_BRIGHTNESS})."
+        if brightness > self.MAX_BRIGHTNESS:
+            return w, h, blur_score, brightness, False, f"Ảnh bị chói sáng (độ sáng {brightness:.1f} > {self.MAX_BRIGHTNESS})."
+        if blur_score < self.MIN_BLUR_VARIANCE and float(gray.std()) > 5.0:
+            return w, h, blur_score, brightness, False, f"Ảnh bị mờ (blur={blur_score:.1f} < {self.MIN_BLUR_VARIANCE})."
+
+        return w, h, blur_score, brightness, True, "Đạt chất lượng thu thập frame."
+
+    def prepare_face_registration(
+        self,
+        db: Session,
+        worker: Worker,
+        frames: List[FacePoseFrameInput],
+        is_re_register: bool = False,
+    ) -> FaceRegistrationPrepareResponse:
+        """
+        Thu thập và đánh giá chất lượng các góc khuôn mặt chuẩn bị cho Phase 2 (ArcFace).
+        KHÔNG tạo embedding giả và KHÔNG tự đánh dấu REGISTERED khi chưa có model ArcFace.
+        Nếu đăng ký lại bị thất bại, dữ liệu sinh trắc học cũ (nếu có) vẫn được giữ nguyên.
+        """
+        has_existing_biometrics = bool(worker.face_embedding) or worker.face_registration_status == "REGISTERED"
+
+        poses_received = {f.pose_type.strip().upper() for f in frames}
+        missing_poses = [p for p in VALID_POSE_TYPES if p not in poses_received]
+        if missing_poses:
+            if not has_existing_biometrics:
+                worker_repository.update(
+                    db,
+                    worker,
+                    {
+                        "face_registration_status": "REGISTRATION_FAILED",
+                        "face_registration_notes": f"Thiếu góc chụp bắt buộc: {', '.join(missing_poses)}.",
+                    },
+                )
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Cần thu thập đủ 3 góc (FRONT, LEFT, RIGHT). Đang thiếu: {', '.join(missing_poses)}.",
+            )
+
+        pose_results: List[FacePoseQualityResult] = []
+        accepted_paths: dict[str, str] = {}
+        all_accepted = True
+
+        for item in frames:
+            pose = item.pose_type.strip().upper()
+            if pose not in VALID_POSE_TYPES:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Tư thế '{pose}' không hợp lệ. Chỉ chấp nhận FRONT, LEFT, RIGHT.",
+                )
+            image_bytes = self._decode_image_bytes(item.image_base64)
+            w, h, blur_score, brightness, ok_q, q_msg = self._evaluate_frame_quality(image_bytes)
+            saved_path = None
+            if ok_q:
+                saved_path = self._save_face_image(
+                    worker.worker_code,
+                    item.image_base64,
+                    subfolder=os.path.join("prep", worker.worker_code),
+                    prefix=f"prep_{pose.lower()}",
+                )
+                accepted_paths[pose] = saved_path
+            else:
+                all_accepted = False
+
+            pose_results.append(
+                FacePoseQualityResult(
+                    pose_type=pose,
+                    accepted=ok_q,
+                    width=w,
+                    height=h,
+                    blur_score=round(blur_score, 2),
+                    brightness=round(brightness, 2),
+                    saved_path=saved_path,
+                    message=q_msg,
+                )
+            )
+
+        if not all_accepted:
+            notes = "Một hoặc nhiều góc ảnh không đạt chất lượng camera. Dữ liệu cũ (nếu có) vẫn được giữ nguyên."
+            if not has_existing_biometrics:
+                worker_repository.update(
+                    db,
+                    worker,
+                    {
+                        "face_registration_status": "REGISTRATION_FAILED",
+                        "face_registration_notes": notes,
+                    },
+                )
+            else:
+                worker_repository.update(
+                    db,
+                    worker,
+                    {"face_registration_notes": f"[Đăng ký lại thất bại] {notes}"},
+                )
+            return FaceRegistrationPrepareResponse(
+                success=False,
+                worker_id=worker.id,
+                worker_code=worker.worker_code,
+                face_registration_status=worker.face_registration_status,
+                arcface_integrated=False,
+                is_re_register=is_re_register,
+                preserved_existing_biometrics=True,
+                message="Thu thập frame chưa đạt chất lượng. Vui lòng chụp lại ở nơi đủ ánh sáng.",
+                pose_results=pose_results,
+            )
+
+        # Tất cả góc đạt chất lượng -> chuyển sang REGISTERING (chờ Phase 2 ArcFace)
+        # Bảo toàn dữ liệu cũ nếu đang đăng ký lại!
+        prep_note = (
+            f"Đã thu thập {len(accepted_paths)} góc (FRONT/LEFT/RIGHT) đạt chất lượng vào "
+            f"{datetime.now().strftime('%d/%m/%Y %H:%M:%S')}. Chờ tích hợp ArcFace (Phase 2) để tạo embedding."
+        )
+        upd_fields = {"face_registration_notes": prep_note}
+        if not has_existing_biometrics:
+            upd_fields["face_registration_status"] = "REGISTERING"
+            if not worker.face_image and "FRONT" in accepted_paths:
+                upd_fields["face_image"] = accepted_paths["FRONT"]
+        elif not is_re_register:
+            upd_fields["face_registration_status"] = "REGISTERING"
+
+        worker_repository.update(db, worker, upd_fields)
+
+        return FaceRegistrationPrepareResponse(
+            success=True,
+            worker_id=worker.id,
+            worker_code=worker.worker_code,
+            face_registration_status=worker.face_registration_status,
+            arcface_integrated=False,
+            is_re_register=is_re_register,
+            preserved_existing_biometrics=True,
+            message=(
+                "Đã thu thập đủ 3 góc khuôn mặt đạt chất lượng và lưu hồ sơ chuẩn bị. "
+                "Chưa thể hoàn tất đăng ký sinh trắc học vì mô-đun ArcFace (Phase 2) chưa được tích hợp."
+            ),
+            pose_results=pose_results,
+        )
+
+    def cancel_face_registration(self, db: Session, worker: Worker) -> Worker:
+        """Hủy phiên chuẩn bị đăng ký khuôn mặt; nếu đã có embedding hoạt động thì giữ REGISTERED."""
+        has_active_embedding = bool(worker.face_embedding)
+        next_status = "REGISTERED" if has_active_embedding else "NOT_REGISTERED"
+        note = (
+            "Đã hủy phiên đăng ký lại; giữ nguyên embedding đang hoạt động."
+            if has_active_embedding
+            else "Đã hủy phiên chuẩn bị đăng ký khuôn mặt."
+        )
+        return worker_repository.update(
+            db,
+            worker,
+            {"face_registration_status": next_status, "face_registration_notes": note},
+        )
 
     def delete_worker(self, db: Session, worker_id: int) -> None:
         """Xóa công nhân."""

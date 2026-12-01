@@ -254,5 +254,59 @@ def require_hr_or_admin(current_user: Admin = Depends(get_current_user)) -> Admi
     return current_user
 
 
+def _normalized_scope(user: Admin) -> Optional[str]:
+    """Trả về department_scope đã chuẩn hóa nếu HR bị giới hạn phòng ban, ngược lại trả None."""
+    if getattr(user, "role", "ADMIN") != "HR":
+        return None
+    scope = (getattr(user, "department_scope", None) or "ALL").strip()
+    if not scope or scope.upper() == "ALL":
+        return None
+    return scope
+
+
+def resolve_department_scope(
+    current_user: Admin,
+    requested_department: Optional[str] = None,
+) -> Optional[str]:
+    """
+    Xác định bộ lọc phòng ban hiệu lực dựa trên quyền và department_scope của người dùng.
+    Nếu HR bị giới hạn phạm vi phòng ban mà cố tình yêu cầu phòng ban khác -> HTTP 403.
+    """
+    scoped_dept = _normalized_scope(current_user)
+    req_dept = requested_department.strip() if requested_department else None
+    if req_dept and req_dept.upper() == "ALL":
+        req_dept = None
+
+    if scoped_dept is not None:
+        if req_dept and req_dept.lower() != scoped_dept.lower():
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Truy cập bị từ chối: Tài khoản HR chỉ được phép thao tác trong phạm vi phòng ban '{scoped_dept}'."
+            )
+        return scoped_dept
+
+    return req_dept
+
+
+def enforce_department_scope(
+    current_user: Admin,
+    target_department: Optional[str],
+    action_label: str = "dữ liệu này",
+) -> None:
+    """Chặn HR truy cập hoặc chỉnh sửa bản ghi thuộc phòng ban ngoài department_scope."""
+    scoped_dept = _normalized_scope(current_user)
+    if scoped_dept is None:
+        return
+    target = (target_department or "").strip()
+    if not target or target.lower() != scoped_dept.lower():
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                f"Truy cập bị từ chối: Bạn chỉ được phép thao tác với {action_label} "
+                f"thuộc phòng ban '{scoped_dept}'."
+            ),
+        )
+
+
 # For backward compatibility
 get_current_admin = get_current_user

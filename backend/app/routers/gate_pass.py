@@ -22,7 +22,11 @@ from backend.app.schemas.gate_pass import (
     GatePassResponse,
     GatePassListResponse,
 )
-from backend.app.services.auth_service import require_hr_or_admin
+from backend.app.services.auth_service import (
+    require_hr_or_admin,
+    resolve_department_scope,
+    enforce_department_scope,
+)
 
 router = APIRouter(prefix="/gate-pass", tags=["Gate Pass (Yêu cầu ra ngoài)"])
 
@@ -74,6 +78,8 @@ def create_gate_pass(
             detail="Không tìm thấy công nhân."
         )
 
+    enforce_department_scope(current_user, worker.department, "yêu cầu ra ngoài của công nhân")
+
     exp_out = data.expected_out_time or datetime.now()
     exp_in = data.expected_in_time or (exp_out + timedelta(hours=2))
 
@@ -120,11 +126,7 @@ def list_gate_passes(
     current_user: Admin = Depends(require_hr_or_admin),
 ):
     """Lấy danh sách yêu cầu ra ngoài. HR chỉ xem phạm vi quản lý nếu có cấu hình."""
-    filter_dept = department
-    if getattr(current_user, "role", "ADMIN") == "HR":
-        user_scope = getattr(current_user, "department_scope", "ALL")
-        if user_scope and user_scope != "ALL" and not department:
-            filter_dept = user_scope
+    filter_dept = resolve_department_scope(current_user, department)
 
     work_date = None
     if date_str:
@@ -161,6 +163,9 @@ def approve_or_reject_gate_pass(
     req = gate_pass_repository.get_by_id(db, request_id)
     if not req:
         raise HTTPException(status_code=404, detail="Không tìm thấy yêu cầu ra ngoài.")
+    enforce_department_scope(current_user, req.worker.department if req.worker else None, "đơn ra ngoài")
+    if req.status != "PENDING":
+        raise HTTPException(status_code=400, detail=f"Chỉ có thể duyệt đơn đang chờ (PENDING). Hiện tại: {req.status}")
 
     status_choice = data.status.strip().upper()
     if status_choice not in ("APPROVED", "REJECTED"):
@@ -202,6 +207,7 @@ def mark_gate_pass_outside(
     req = gate_pass_repository.get_by_id(db, request_id)
     if not req:
         raise HTTPException(status_code=404, detail="Không tìm thấy yêu cầu ra ngoài.")
+    enforce_department_scope(current_user, req.worker.department if req.worker else None, "đơn ra ngoài")
 
     if req.status != "APPROVED":
         raise HTTPException(
@@ -240,6 +246,7 @@ def mark_gate_pass_returned(
     req = gate_pass_repository.get_by_id(db, request_id)
     if not req:
         raise HTTPException(status_code=404, detail="Không tìm thấy yêu cầu ra ngoài.")
+    enforce_department_scope(current_user, req.worker.department if req.worker else None, "đơn ra ngoài")
 
     if req.status not in ("APPROVED", "OUTSIDE", "OVERDUE"):
         raise HTTPException(
@@ -263,5 +270,41 @@ def mark_gate_pass_returned(
         ip_address=ip,
     )
 
+    return _build_gate_pass_response(updated_req)
+
+
+@router.put("/{request_id}/cancel", response_model=GatePassResponse, summary="Hủy yêu cầu ra ngoài")
+def cancel_gate_pass(
+    request_id: int,
+    data: GatePassActionRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: Admin = Depends(require_hr_or_admin),
+):
+    """Hủy đơn xin ra ngoài khi đang ở trạng thái PENDING hoặc APPROVED."""
+    req = gate_pass_repository.get_by_id(db, request_id)
+    if not req:
+        raise HTTPException(status_code=404, detail="Không tìm thấy yêu cầu ra ngoài.")
+    enforce_department_scope(current_user, req.worker.department if req.worker else None, "đơn ra ngoài")
+
+    if req.status not in ("PENDING", "APPROVED"):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Chỉ có thể hủy đơn ở trạng thái PENDING hoặc APPROVED. Hiện tại: {req.status}",
+        )
+
+    updated_req = gate_pass_repository.cancel(db=db, req=req, notes=data.notes)
+    ip = request.client.host if request.client else None
+    audit_log_repository.log(
+        db=db,
+        username=current_user.username,
+        role=getattr(current_user, "role", "ADMIN"),
+        action="CANCEL_GATE_PASS",
+        user_id=current_user.id,
+        target_type="GATE_PASS",
+        target_id=str(req.id),
+        details=f"Đã hủy đơn ra ngoài #{req.id} của '{req.worker.full_name if req.worker else ''}'",
+        ip_address=ip,
+    )
     return _build_gate_pass_response(updated_req)
 

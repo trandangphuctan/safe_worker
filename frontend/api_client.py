@@ -1,13 +1,57 @@
 import os
-import requests
 from typing import Optional, Dict, Any, Tuple, List
+import requests
 
 API_BASE_URL = os.getenv("API_BASE_URL", "http://127.0.0.1:8000/api")
 BACKEND_HEALTH_URL = os.getenv("BACKEND_HEALTH_URL", "http://127.0.0.1:8000/health")
 
 
-def _auth_headers(token: str) -> Dict[str, str]:
-    return {"Authorization": f"Bearer {token}"}
+def _auth_headers(token: Optional[str]) -> Dict[str, str]:
+    return {"Authorization": f"Bearer {token}"} if token else {}
+
+
+def _safe_json(response: requests.Response) -> Optional[Dict[str, Any]]:
+    try:
+        return response.json()
+    except Exception:
+        return None
+
+
+def _extract_error(response: requests.Response, default_msg: Optional[str] = None) -> str:
+    payload = _safe_json(response)
+    if isinstance(payload, dict) and payload.get("detail"):
+        return str(payload["detail"])
+    return default_msg or f"Lỗi máy chủ (HTTP {response.status_code})"
+
+
+def _request_json(
+    method: str,
+    path: str,
+    token: Optional[str] = None,
+    json: Optional[Dict[str, Any]] = None,
+    params: Optional[Dict[str, Any]] = None,
+    timeout: int = 10,
+    success_msg: str = "OK",
+) -> Tuple[bool, Optional[Dict[str, Any]], str]:
+    url = f"{API_BASE_URL}{path}"
+    try:
+        res = requests.request(
+            method=method,
+            url=url,
+            headers=_auth_headers(token),
+            json=json,
+            params=params,
+            timeout=timeout,
+        )
+        data = _safe_json(res)
+        if res.status_code == 200:
+            msg = data.get("message", success_msg) if isinstance(data, dict) else success_msg
+            return True, data, msg
+        return False, data, _extract_error(res)
+    except requests.exceptions.Timeout:
+        return False, None, "Hết thời gian chờ kết nối máy chủ Backend."
+    except requests.exceptions.RequestException:
+        return False, None, "Không thể kết nối đến máy chủ Backend."
 
 
 # ==========================================
@@ -33,22 +77,13 @@ def login_admin(username: str, password: str) -> Tuple[bool, Optional[Dict[str, 
     """Gửi yêu cầu đăng nhập tới backend (Admin hoặc HR)."""
     url = f"{API_BASE_URL}/auth/login"
     try:
-        response = requests.post(url, json={"username": username, "password": password}, timeout=5)
-        if response.status_code == 200:
-            data = response.json()
+        res = requests.post(url, json={"username": username, "password": password}, timeout=5)
+        data = _safe_json(res)
+        if res.status_code == 200:
             return True, data, "Đăng nhập thành công!"
-        elif response.status_code in (401, 403):
-            try:
-                detail = response.json().get("detail", "Tài khoản hoặc mật khẩu không chính xác.")
-            except Exception:
-                detail = "Tài khoản hoặc mật khẩu không chính xác."
-            return False, None, detail
-        else:
-            try:
-                detail = response.json().get("detail", f"Lỗi máy chủ (HTTP {response.status_code})")
-            except Exception:
-                detail = f"Lỗi máy chủ (HTTP {response.status_code})"
-            return False, None, detail
+        if res.status_code in (401, 403):
+            return False, data, _extract_error(res, "Tài khoản hoặc mật khẩu không chính xác.")
+        return False, data, _extract_error(res, f"Lỗi máy chủ (HTTP {res.status_code})")
     except requests.exceptions.RequestException:
         return False, None, "Không thể kết nối đến máy chủ Backend."
 
@@ -59,10 +94,10 @@ def get_current_admin_info(token: str) -> Tuple[bool, Optional[Dict[str, Any]], 
     try:
         response = requests.get(url, headers=_auth_headers(token), timeout=5)
         if response.status_code == 200:
-            return True, response.json(), "OK"
-        elif response.status_code == 401:
+            return True, _safe_json(response), "OK"
+        if response.status_code == 401:
             return False, None, "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại."
-        return False, None, f"Lỗi xác thực: {response.status_code}"
+        return False, None, _extract_error(response, f"Lỗi xác thực: {response.status_code}")
     except requests.exceptions.RequestException:
         return False, None, "Mất kết nối tới Backend."
 
@@ -74,27 +109,27 @@ def change_admin_password(
     confirm_password: str,
 ) -> Tuple[bool, str]:
     """Đổi mật khẩu tài khoản đang đăng nhập."""
-    url = f"{API_BASE_URL}/auth/change-password"
-    try:
-        response = requests.put(
-            url,
-            json={
-                "old_password": old_password,
-                "new_password": new_password,
-                "confirm_password": confirm_password,
-            },
-            headers=_auth_headers(token),
-            timeout=5,
-        )
-        if response.status_code == 200:
-            return True, response.json().get("message", "Đổi mật khẩu thành công.")
-        try:
-            detail = response.json().get("detail", f"Lỗi: {response.status_code}")
-        except Exception:
-            detail = f"Lỗi: {response.status_code}"
-        return False, detail
-    except requests.exceptions.RequestException:
-        return False, "Không thể kết nối đến Backend."
+    ok, _, msg = _request_json(
+        "PUT",
+        "/auth/change-password",
+        token=token,
+        json={
+            "old_password": old_password,
+            "new_password": new_password,
+            "confirm_password": confirm_password,
+        },
+        timeout=5,
+        success_msg="Đổi mật khẩu thành công.",
+    )
+    return ok, msg
+
+
+def logout_session(token: str) -> Tuple[bool, str]:
+    """Ghi nhận đăng xuất phía backend (audit log)."""
+    if not token:
+        return True, "OK"
+    ok, _, msg = _request_json("POST", "/auth/logout", token=token, timeout=3)
+    return ok, msg
 
 
 # ==========================================
@@ -102,136 +137,102 @@ def change_admin_password(
 # ==========================================
 
 def get_accounts_list(token: str, role: Optional[str] = None, skip: int = 0, limit: int = 100) -> Tuple[bool, Optional[Dict[str, Any]], str]:
-    params = {"skip": skip, "limit": limit}
+    params: Dict[str, Any] = {"skip": skip, "limit": limit}
     if role:
         params["role"] = role
-    url = f"{API_BASE_URL}/accounts"
-    try:
-        res = requests.get(url, params=params, headers=_auth_headers(token), timeout=10)
-        if res.status_code == 200:
-            return True, res.json(), "OK"
-        return False, None, res.json().get("detail", f"Lỗi: {res.status_code}")
-    except Exception as e:
-        return False, None, str(e)
+    return _request_json("GET", "/accounts", token=token, params=params)
 
 
 def create_account(account_data: dict, token: str) -> Tuple[bool, Optional[Dict[str, Any]], str]:
-    url = f"{API_BASE_URL}/accounts"
-    try:
-        res = requests.post(url, json=account_data, headers=_auth_headers(token), timeout=10)
-        if res.status_code == 200:
-            return True, res.json(), "Tạo tài khoản thành công"
-        return False, None, res.json().get("detail", f"Lỗi: {res.status_code}")
-    except Exception as e:
-        return False, None, str(e)
+    return _request_json("POST", "/accounts", token=token, json=account_data, success_msg="Tạo tài khoản thành công")
 
 
 def update_account(account_id: int, account_data: dict, token: str) -> Tuple[bool, Optional[Dict[str, Any]], str]:
-    url = f"{API_BASE_URL}/accounts/{account_id}"
-    try:
-        res = requests.put(url, json=account_data, headers=_auth_headers(token), timeout=10)
-        if res.status_code == 200:
-            return True, res.json(), "Cập nhật tài khoản thành công"
-        return False, None, res.json().get("detail", f"Lỗi: {res.status_code}")
-    except Exception as e:
-        return False, None, str(e)
+    return _request_json("PUT", f"/accounts/{account_id}", token=token, json=account_data, success_msg="Cập nhật tài khoản thành công")
 
 
 def delete_account(account_id: int, token: str) -> Tuple[bool, Optional[Dict[str, Any]], str]:
-    url = f"{API_BASE_URL}/accounts/{account_id}"
-    try:
-        res = requests.delete(url, headers=_auth_headers(token), timeout=10)
-        if res.status_code == 200:
-            return True, res.json(), "Đã xóa tài khoản"
-        return False, None, res.json().get("detail", f"Lỗi: {res.status_code}")
-    except Exception as e:
-        return False, None, str(e)
+    return _request_json("DELETE", f"/accounts/{account_id}", token=token, success_msg="Đã xóa tài khoản")
 
 
 # ==========================================
-# Worker API (Admin & HR)
+# Worker & Face Registration Prep API
 # ==========================================
 
 def register_worker(worker_data: Dict[str, Any], token: str) -> Tuple[bool, Optional[Dict[str, Any]], str]:
-    url = f"{API_BASE_URL}/workers"
-    try:
-        response = requests.post(url, json=worker_data, headers=_auth_headers(token), timeout=15)
-        data = response.json()
-        if response.status_code == 200:
-            return True, data, data.get("message", "Đăng ký công nhân thành công")
-        return False, None, data.get("detail", f"Lỗi đăng ký: {response.status_code}")
-    except requests.exceptions.RequestException:
-        return False, None, "Không thể kết nối đến Backend để đăng ký công nhân."
+    return _request_json("POST", "/workers", token=token, json=worker_data, timeout=15, success_msg="Đăng ký công nhân thành công")
 
 
-def get_workers_list(token: str, department: Optional[str] = None, skip: int = 0, limit: int = 100) -> Tuple[bool, Optional[Dict[str, Any]], str]:
-    params = {"skip": skip, "limit": limit}
+def get_workers_list(
+    token: str,
+    department: Optional[str] = None,
+    work_area: Optional[str] = None,
+    status: Optional[str] = None,
+    face_registration_status: Optional[str] = None,
+    search: Optional[str] = None,
+    skip: int = 0,
+    limit: int = 100,
+) -> Tuple[bool, Optional[Dict[str, Any]], str]:
+    params: Dict[str, Any] = {"skip": skip, "limit": limit}
     if department:
         params["department"] = department
-    url = f"{API_BASE_URL}/workers"
-    try:
-        response = requests.get(url, params=params, headers=_auth_headers(token), timeout=10)
-        if response.status_code == 200:
-            return True, response.json(), "OK"
-        return False, None, f"Lỗi lấy danh sách: {response.status_code}"
-    except requests.exceptions.RequestException:
-        return False, None, "Không thể kết nối đến Backend."
+    if work_area:
+        params["work_area"] = work_area
+    if status:
+        params["status"] = status
+    if face_registration_status:
+        params["face_registration_status"] = face_registration_status
+    if search:
+        params["search"] = search
+    return _request_json("GET", "/workers", token=token, params=params)
+
+
+def get_workers_summary(token: str, department: Optional[str] = None) -> Tuple[bool, Optional[Dict[str, Any]], str]:
+    params = {"department": department} if department else None
+    return _request_json("GET", "/workers/summary", token=token, params=params, timeout=5)
 
 
 def get_worker_detail(worker_id: int, token: str) -> Tuple[bool, Optional[Dict[str, Any]], str]:
-    url = f"{API_BASE_URL}/workers/{worker_id}"
-    try:
-        response = requests.get(url, headers=_auth_headers(token), timeout=5)
-        if response.status_code == 200:
-            return True, response.json(), "OK"
-        elif response.status_code == 404:
-            return False, None, "Không tìm thấy công nhân."
-        return False, None, f"Lỗi: {response.status_code}"
-    except requests.exceptions.RequestException:
-        return False, None, "Không thể kết nối đến Backend."
+    return _request_json("GET", f"/workers/{worker_id}", token=token, timeout=5)
 
 
 def update_worker(worker_id: int, update_data: Dict[str, Any], token: str) -> Tuple[bool, Optional[Dict[str, Any]], str]:
-    url = f"{API_BASE_URL}/workers/{worker_id}"
-    try:
-        response = requests.put(url, json=update_data, headers=_auth_headers(token), timeout=15)
-        data = response.json()
-        if response.status_code == 200:
-            return True, data, data.get("message", "Cập nhật thành công")
-        return False, None, data.get("detail", f"Lỗi cập nhật: {response.status_code}")
-    except requests.exceptions.RequestException:
-        return False, None, "Không thể kết nối đến Backend."
+    return _request_json("PUT", f"/workers/{worker_id}", token=token, json=update_data, timeout=15, success_msg="Cập nhật thành công")
 
 
 def delete_worker(worker_id: int, token: str) -> Tuple[bool, Optional[Dict[str, Any]], str]:
-    url = f"{API_BASE_URL}/workers/{worker_id}"
-    try:
-        response = requests.delete(url, headers=_auth_headers(token), timeout=5)
-        data = response.json()
-        if response.status_code == 200:
-            return True, data, data.get("message", "Đã xóa công nhân")
-        elif response.status_code == 403:
-            return False, None, "Chỉ Quản trị viên (ADMIN) mới có quyền xóa công nhân."
-        elif response.status_code == 404:
-            return False, None, "Không tìm thấy công nhân."
-        return False, None, data.get("detail", f"Lỗi xóa: {response.status_code}")
-    except requests.exceptions.RequestException:
-        return False, None, "Không thể kết nối đến Backend."
+    return _request_json("DELETE", f"/workers/{worker_id}", token=token, timeout=5, success_msg="Đã xóa công nhân")
 
 
 def check_worker_code_exists(worker_code: str, token: str) -> Tuple[bool, bool]:
-    url = f"{API_BASE_URL}/workers/check-code/{worker_code}"
-    try:
-        response = requests.get(url, headers=_auth_headers(token), timeout=5)
-        if response.status_code == 200:
-            return True, response.json().get("exists", False)
-        return False, False
-    except requests.exceptions.RequestException:
-        return False, False
+    ok, data, _ = _request_json("GET", f"/workers/check-code/{worker_code}", token=token, timeout=5)
+    if ok and isinstance(data, dict):
+        return True, bool(data.get("exists", False))
+    return False, False
+
+
+def prepare_face_registration(
+    worker_id: int,
+    frames: List[Dict[str, str]],
+    is_re_register: bool,
+    token: str,
+) -> Tuple[bool, Optional[Dict[str, Any]], str]:
+    return _request_json(
+        "POST",
+        f"/workers/{worker_id}/face-registration/prepare",
+        token=token,
+        json={"frames": frames, "is_re_register": is_re_register},
+        timeout=20,
+        success_msg="Đã thu thập frame khuôn mặt chuẩn bị cho Phase 2.",
+    )
+
+
+def cancel_face_registration(worker_id: int, token: str) -> Tuple[bool, Optional[Dict[str, Any]], str]:
+    return _request_json("POST", f"/workers/{worker_id}/face-registration/cancel", token=token, timeout=10)
 
 
 # ==========================================
-# Attendance API
+# Attendance, PPE Monitoring, Face Logs & Reports API
 # ==========================================
 
 def capture_attendance(
@@ -240,37 +241,20 @@ def capture_attendance(
     image_base64: str,
 ) -> Tuple[bool, Optional[Dict[str, Any]], str]:
     """Ghi nhận chấm công từ kiosk (2 đợt CHECK_IN hoặc CHECK_OUT)."""
-    url = f"{API_BASE_URL}/attendance/capture"
-    try:
-        response = requests.post(
-            url,
-            json={
-                "worker_code": worker_code,
-                "action_type": action_type,
-                "image_base64": image_base64,
-            },
-            timeout=15,
-        )
-        data = response.json()
-        if response.status_code == 200:
-            return True, data, data.get("message", "Ghi nhận chấm công thành công")
-        return False, data, data.get("detail", f"Lỗi chấm công: {response.status_code}")
-    except requests.exceptions.RequestException:
-        return False, None, "Không thể kết nối đến Backend."
+    return _request_json(
+        "POST",
+        "/attendance/capture",
+        json={"worker_code": worker_code, "action_type": action_type, "image_base64": image_base64},
+        timeout=15,
+        success_msg="Ghi nhận chấm công thành công",
+    )
 
 
 def get_today_attendance(token: str, department: Optional[str] = None, skip: int = 0, limit: int = 200) -> Tuple[bool, Optional[Dict[str, Any]], str]:
-    params = {"skip": skip, "limit": limit}
+    params: Dict[str, Any] = {"skip": skip, "limit": limit}
     if department:
         params["department"] = department
-    url = f"{API_BASE_URL}/attendance/today"
-    try:
-        response = requests.get(url, params=params, headers=_auth_headers(token), timeout=10)
-        if response.status_code == 200:
-            return True, response.json(), "OK"
-        return False, None, f"Lỗi lấy dữ liệu: {response.status_code}"
-    except requests.exceptions.RequestException:
-        return False, None, "Không thể kết nối đến Backend."
+    return _request_json("GET", "/attendance/today", token=token, params=params)
 
 
 def get_attendance_history(
@@ -279,6 +263,9 @@ def get_attendance_history(
     to_date: Optional[str] = None,
     worker_code: Optional[str] = None,
     department: Optional[str] = None,
+    work_area: Optional[str] = None,
+    status: Optional[str] = None,
+    search: Optional[str] = None,
     skip: int = 0,
     limit: int = 200,
 ) -> Tuple[bool, Optional[Dict[str, Any]], str]:
@@ -291,80 +278,140 @@ def get_attendance_history(
         params["worker_code"] = worker_code
     if department:
         params["department"] = department
-
-    url = f"{API_BASE_URL}/attendance/history"
-    try:
-        response = requests.get(url, params=params, headers=_auth_headers(token), timeout=10)
-        if response.status_code == 200:
-            return True, response.json(), "OK"
-        try:
-            detail = response.json().get("detail", f"Lỗi: {response.status_code}")
-        except Exception:
-            detail = f"Lỗi: {response.status_code}"
-        return False, None, detail
-    except requests.exceptions.RequestException:
-        return False, None, "Không thể kết nối đến Backend."
+    if work_area:
+        params["work_area"] = work_area
+    if status:
+        params["status"] = status
+    if search:
+        params["search"] = search
+    return _request_json("GET", "/attendance/history", token=token, params=params)
 
 
 def get_attendance_stats(token: str) -> Tuple[bool, Optional[Dict[str, Any]], str]:
-    url = f"{API_BASE_URL}/attendance/stats"
-    try:
-        response = requests.get(url, headers=_auth_headers(token), timeout=5)
-        if response.status_code == 200:
-            return True, response.json(), "OK"
-        return False, None, f"Lỗi lấy thống kê: {response.status_code}"
-    except requests.exceptions.RequestException:
-        return False, None, "Không thể kết nối đến Backend."
+    return _request_json("GET", "/attendance/stats", token=token, timeout=5)
 
 
-def get_admin_dashboard_metrics(token: str) -> Tuple[bool, Optional[Dict[str, Any]], str]:
-    url = f"{API_BASE_URL}/attendance/admin-dashboard"
-    try:
-        res = requests.get(url, headers=_auth_headers(token), timeout=5)
-        if res.status_code == 200:
-            return True, res.json(), "OK"
-        return False, None, res.json().get("detail", f"Lỗi: {res.status_code}")
-    except Exception as e:
-        return False, None, str(e)
+def get_admin_dashboard_metrics(
+    token: str,
+    from_date: Optional[str] = None,
+    to_date: Optional[str] = None,
+) -> Tuple[bool, Optional[Dict[str, Any]], str]:
+    params: Dict[str, Any] = {}
+    if from_date:
+        params["from_date"] = from_date
+    if to_date:
+        params["to_date"] = to_date
+    return _request_json("GET", "/attendance/admin-dashboard", token=token, params=params or None, timeout=5)
 
 
 def get_hr_dashboard_metrics(token: str) -> Tuple[bool, Optional[Dict[str, Any]], str]:
-    url = f"{API_BASE_URL}/attendance/hr-dashboard"
-    try:
-        res = requests.get(url, headers=_auth_headers(token), timeout=5)
-        if res.status_code == 200:
-            return True, res.json(), "OK"
-        return False, None, res.json().get("detail", f"Lỗi: {res.status_code}")
-    except Exception as e:
-        return False, None, str(e)
+    return _request_json("GET", "/attendance/hr-dashboard", token=token, timeout=5)
 
 
 def get_unmarked_workers(token: str, department: Optional[str] = None) -> Tuple[bool, Optional[Dict[str, Any]], str]:
-    params = {}
-    if department:
-        params["department"] = department
-    url = f"{API_BASE_URL}/attendance/unmarked"
-    try:
-        res = requests.get(url, params=params, headers=_auth_headers(token), timeout=5)
-        if res.status_code == 200:
-            return True, res.json(), "OK"
-        return False, None, res.json().get("detail", f"Lỗi: {res.status_code}")
-    except Exception as e:
-        return False, None, str(e)
+    params = {"department": department} if department else None
+    return _request_json("GET", "/attendance/unmarked", token=token, params=params, timeout=5)
 
 
 def get_late_workers(token: str, department: Optional[str] = None) -> Tuple[bool, Optional[Dict[str, Any]], str]:
-    params = {}
+    params = {"department": department} if department else None
+    return _request_json("GET", "/attendance/late", token=token, params=params, timeout=5)
+
+
+def get_ppe_logs(
+    token: str,
+    from_date: Optional[str] = None,
+    to_date: Optional[str] = None,
+    result: Optional[str] = None,
+    helmet_status: Optional[str] = None,
+    vest_status: Optional[str] = None,
+    department: Optional[str] = None,
+    work_area: Optional[str] = None,
+    search: Optional[str] = None,
+    skip: int = 0,
+    limit: int = 100,
+) -> Tuple[bool, Optional[Dict[str, Any]], str]:
+    params: Dict[str, Any] = {"skip": skip, "limit": limit}
+    for k, v in {
+        "from_date": from_date,
+        "to_date": to_date,
+        "result": result,
+        "helmet_status": helmet_status,
+        "vest_status": vest_status,
+        "department": department,
+        "work_area": work_area,
+        "search": search,
+    }.items():
+        if v:
+            params[k] = v
+    return _request_json("GET", "/attendance/ppe-logs", token=token, params=params)
+
+
+def get_face_logs(
+    token: str,
+    from_date: Optional[str] = None,
+    to_date: Optional[str] = None,
+    skip: int = 0,
+    limit: int = 100,
+) -> Tuple[bool, Optional[Dict[str, Any]], str]:
+    params: Dict[str, Any] = {"skip": skip, "limit": limit}
+    if from_date:
+        params["from_date"] = from_date
+    if to_date:
+        params["to_date"] = to_date
+    return _request_json("GET", "/attendance/face-logs", token=token, params=params)
+
+
+def get_attendance_reports(
+    token: str,
+    from_date: Optional[str] = None,
+    to_date: Optional[str] = None,
+    group_by: str = "day",
+    department: Optional[str] = None,
+    work_area: Optional[str] = None,
+) -> Tuple[bool, Optional[Dict[str, Any]], str]:
+    params: Dict[str, Any] = {"group_by": group_by}
+    if from_date:
+        params["from_date"] = from_date
+    if to_date:
+        params["to_date"] = to_date
     if department:
         params["department"] = department
-    url = f"{API_BASE_URL}/attendance/late"
+    if work_area:
+        params["work_area"] = work_area
+    return _request_json("GET", "/attendance/reports", token=token, params=params)
+
+
+def download_attendance_report(
+    token: str,
+    fmt: str = "csv",
+    from_date: Optional[str] = None,
+    to_date: Optional[str] = None,
+    group_by: str = "day",
+    department: Optional[str] = None,
+    work_area: Optional[str] = None,
+) -> Tuple[bool, Optional[bytes], str, str]:
+    params: Dict[str, Any] = {"format": fmt, "group_by": group_by}
+    if from_date:
+        params["from_date"] = from_date
+    if to_date:
+        params["to_date"] = to_date
+    if department:
+        params["department"] = department
+    if work_area:
+        params["work_area"] = work_area
+    url = f"{API_BASE_URL}/attendance/reports/export"
     try:
-        res = requests.get(url, params=params, headers=_auth_headers(token), timeout=5)
+        res = requests.get(url, params=params, headers=_auth_headers(token), timeout=15)
         if res.status_code == 200:
-            return True, res.json(), "OK"
-        return False, None, res.json().get("detail", f"Lỗi: {res.status_code}")
-    except Exception as e:
-        return False, None, str(e)
+            cd = res.headers.get("content-disposition", "")
+            filename = f"safe_worker_report_{group_by}.{fmt}"
+            if "filename=" in cd:
+                filename = cd.split("filename=")[-1].strip().strip('"')
+            return True, res.content, filename, "OK"
+        return False, None, "", _extract_error(res)
+    except requests.exceptions.RequestException:
+        return False, None, "", "Không thể kết nối tới Backend để xuất báo cáo."
 
 
 # ==========================================
@@ -372,14 +419,7 @@ def get_late_workers(token: str, department: Optional[str] = None) -> Tuple[bool
 # ==========================================
 
 def create_gate_pass(data: dict, token: str) -> Tuple[bool, Optional[Dict[str, Any]], str]:
-    url = f"{API_BASE_URL}/gate-pass"
-    try:
-        res = requests.post(url, json=data, headers=_auth_headers(token), timeout=10)
-        if res.status_code == 200:
-            return True, res.json(), "Tạo yêu cầu ra ngoài thành công"
-        return False, None, res.json().get("detail", f"Lỗi: {res.status_code}")
-    except Exception as e:
-        return False, None, str(e)
+    return _request_json("POST", "/gate-pass", token=token, json=data, success_msg="Tạo yêu cầu ra ngoài thành công")
 
 
 def get_gate_passes(
@@ -388,7 +428,7 @@ def get_gate_passes(
     department: Optional[str] = None,
     date_str: Optional[str] = None,
     skip: int = 0,
-    limit: int = 100
+    limit: int = 100,
 ) -> Tuple[bool, Optional[Dict[str, Any]], str]:
     params: Dict[str, Any] = {"skip": skip, "limit": limit}
     if status_filter:
@@ -397,47 +437,23 @@ def get_gate_passes(
         params["department"] = department
     if date_str:
         params["date_str"] = date_str
-    url = f"{API_BASE_URL}/gate-pass"
-    try:
-        res = requests.get(url, params=params, headers=_auth_headers(token), timeout=10)
-        if res.status_code == 200:
-            return True, res.json(), "OK"
-        return False, None, res.json().get("detail", f"Lỗi: {res.status_code}")
-    except Exception as e:
-        return False, None, str(e)
+    return _request_json("GET", "/gate-pass", token=token, params=params)
 
 
 def approve_gate_pass(request_id: int, status_choice: str, notes: Optional[str], token: str) -> Tuple[bool, Optional[Dict[str, Any]], str]:
-    url = f"{API_BASE_URL}/gate-pass/{request_id}/approve"
-    try:
-        res = requests.put(url, json={"status": status_choice, "notes": notes}, headers=_auth_headers(token), timeout=10)
-        if res.status_code == 200:
-            return True, res.json(), "Đã cập nhật trạng thái duyệt"
-        return False, None, res.json().get("detail", f"Lỗi: {res.status_code}")
-    except Exception as e:
-        return False, None, str(e)
+    return _request_json("PUT", f"/gate-pass/{request_id}/approve", token=token, json={"status": status_choice, "notes": notes}, success_msg="Đã cập nhật trạng thái duyệt")
 
 
 def mark_gate_pass_outside(request_id: int, notes: Optional[str], token: str) -> Tuple[bool, Optional[Dict[str, Any]], str]:
-    url = f"{API_BASE_URL}/gate-pass/{request_id}/mark-outside"
-    try:
-        res = requests.put(url, json={"notes": notes}, headers=_auth_headers(token), timeout=10)
-        if res.status_code == 200:
-            return True, res.json(), "Đã ghi nhận ra ngoài"
-        return False, None, res.json().get("detail", f"Lỗi: {res.status_code}")
-    except Exception as e:
-        return False, None, str(e)
+    return _request_json("PUT", f"/gate-pass/{request_id}/mark-outside", token=token, json={"notes": notes}, success_msg="Đã ghi nhận ra ngoài")
 
 
 def mark_gate_pass_returned(request_id: int, notes: Optional[str], token: str) -> Tuple[bool, Optional[Dict[str, Any]], str]:
-    url = f"{API_BASE_URL}/gate-pass/{request_id}/mark-returned"
-    try:
-        res = requests.put(url, json={"notes": notes}, headers=_auth_headers(token), timeout=10)
-        if res.status_code == 200:
-            return True, res.json(), "Đã ghi nhận quay lại"
-        return False, None, res.json().get("detail", f"Lỗi: {res.status_code}")
-    except Exception as e:
-        return False, None, str(e)
+    return _request_json("PUT", f"/gate-pass/{request_id}/mark-returned", token=token, json={"notes": notes}, success_msg="Đã ghi nhận quay lại")
+
+
+def cancel_gate_pass(request_id: int, notes: Optional[str], token: str) -> Tuple[bool, Optional[Dict[str, Any]], str]:
+    return _request_json("PUT", f"/gate-pass/{request_id}/cancel", token=token, json={"notes": notes}, success_msg="Đã hủy yêu cầu ra ngoài")
 
 
 # ==========================================
@@ -445,91 +461,35 @@ def mark_gate_pass_returned(request_id: int, notes: Optional[str], token: str) -
 # ==========================================
 
 def get_departments_list(token: str) -> Tuple[bool, Optional[Dict[str, Any]], str]:
-    url = f"{API_BASE_URL}/departments?limit=200"
-    try:
-        res = requests.get(url, headers=_auth_headers(token), timeout=5)
-        if res.status_code == 200:
-            return True, res.json(), "OK"
-        return False, None, res.json().get("detail", f"Lỗi: {res.status_code}")
-    except Exception as e:
-        return False, None, str(e)
+    return _request_json("GET", "/departments?limit=200", token=token, timeout=5)
 
 
 def create_department(dept_data: dict, token: str) -> Tuple[bool, Optional[Dict[str, Any]], str]:
-    url = f"{API_BASE_URL}/departments"
-    try:
-        res = requests.post(url, json=dept_data, headers=_auth_headers(token), timeout=10)
-        if res.status_code == 200:
-            return True, res.json(), "Tạo phòng ban thành công"
-        return False, None, res.json().get("detail", f"Lỗi: {res.status_code}")
-    except Exception as e:
-        return False, None, str(e)
+    return _request_json("POST", "/departments", token=token, json=dept_data, success_msg="Tạo phòng ban thành công")
 
 
 def update_department(dept_id: int, dept_data: dict, token: str) -> Tuple[bool, Optional[Dict[str, Any]], str]:
-    url = f"{API_BASE_URL}/departments/{dept_id}"
-    try:
-        res = requests.put(url, json=dept_data, headers=_auth_headers(token), timeout=10)
-        if res.status_code == 200:
-            return True, res.json(), "Cập nhật phòng ban thành công"
-        return False, None, res.json().get("detail", f"Lỗi: {res.status_code}")
-    except Exception as e:
-        return False, None, str(e)
+    return _request_json("PUT", f"/departments/{dept_id}", token=token, json=dept_data, success_msg="Cập nhật phòng ban thành công")
 
 
 def delete_department(dept_id: int, token: str) -> Tuple[bool, Optional[Dict[str, Any]], str]:
-    url = f"{API_BASE_URL}/departments/{dept_id}"
-    try:
-        res = requests.delete(url, headers=_auth_headers(token), timeout=10)
-        if res.status_code == 200:
-            return True, res.json(), "Đã xóa phòng ban"
-        return False, None, res.json().get("detail", f"Lỗi: {res.status_code}")
-    except Exception as e:
-        return False, None, str(e)
+    return _request_json("DELETE", f"/departments/{dept_id}", token=token, success_msg="Đã xóa phòng ban")
 
 
 def get_work_areas_list(token: str) -> Tuple[bool, Optional[Dict[str, Any]], str]:
-    url = f"{API_BASE_URL}/work-areas?limit=200"
-    try:
-        res = requests.get(url, headers=_auth_headers(token), timeout=5)
-        if res.status_code == 200:
-            return True, res.json(), "OK"
-        return False, None, res.json().get("detail", f"Lỗi: {res.status_code}")
-    except Exception as e:
-        return False, None, str(e)
+    return _request_json("GET", "/work-areas?limit=200", token=token, timeout=5)
 
 
 def create_work_area(area_data: dict, token: str) -> Tuple[bool, Optional[Dict[str, Any]], str]:
-    url = f"{API_BASE_URL}/work-areas"
-    try:
-        res = requests.post(url, json=area_data, headers=_auth_headers(token), timeout=10)
-        if res.status_code == 200:
-            return True, res.json(), "Tạo khu vực thành công"
-        return False, None, res.json().get("detail", f"Lỗi: {res.status_code}")
-    except Exception as e:
-        return False, None, str(e)
+    return _request_json("POST", "/work-areas", token=token, json=area_data, success_msg="Tạo khu vực thành công")
 
 
 def update_work_area(area_id: int, area_data: dict, token: str) -> Tuple[bool, Optional[Dict[str, Any]], str]:
-    url = f"{API_BASE_URL}/work-areas/{area_id}"
-    try:
-        res = requests.put(url, json=area_data, headers=_auth_headers(token), timeout=10)
-        if res.status_code == 200:
-            return True, res.json(), "Cập nhật khu vực thành công"
-        return False, None, res.json().get("detail", f"Lỗi: {res.status_code}")
-    except Exception as e:
-        return False, None, str(e)
+    return _request_json("PUT", f"/work-areas/{area_id}", token=token, json=area_data, success_msg="Cập nhật khu vực thành công")
 
 
 def delete_work_area(area_id: int, token: str) -> Tuple[bool, Optional[Dict[str, Any]], str]:
-    url = f"{API_BASE_URL}/work-areas/{area_id}"
-    try:
-        res = requests.delete(url, headers=_auth_headers(token), timeout=10)
-        if res.status_code == 200:
-            return True, res.json(), "Đã xóa khu vực"
-        return False, None, res.json().get("detail", f"Lỗi: {res.status_code}")
-    except Exception as e:
-        return False, None, str(e)
+    return _request_json("DELETE", f"/work-areas/{area_id}", token=token, success_msg="Đã xóa khu vực")
 
 
 # ==========================================
@@ -537,25 +497,11 @@ def delete_work_area(area_id: int, token: str) -> Tuple[bool, Optional[Dict[str,
 # ==========================================
 
 def get_system_settings(token: str) -> Tuple[bool, Optional[Dict[str, Any]], str]:
-    url = f"{API_BASE_URL}/settings"
-    try:
-        res = requests.get(url, headers=_auth_headers(token), timeout=5)
-        if res.status_code == 200:
-            return True, res.json(), "OK"
-        return False, None, res.json().get("detail", f"Lỗi: {res.status_code}")
-    except Exception as e:
-        return False, None, str(e)
+    return _request_json("GET", "/settings", token=token, timeout=5)
 
 
 def update_system_settings(settings_dict: dict, token: str) -> Tuple[bool, Optional[Dict[str, Any]], str]:
-    url = f"{API_BASE_URL}/settings"
-    try:
-        res = requests.put(url, json={"settings": settings_dict}, headers=_auth_headers(token), timeout=10)
-        if res.status_code == 200:
-            return True, res.json(), "Cập nhật cấu hình thành công"
-        return False, None, res.json().get("detail", f"Lỗi: {res.status_code}")
-    except Exception as e:
-        return False, None, str(e)
+    return _request_json("PUT", "/settings", token=token, json={"settings": settings_dict}, success_msg="Cập nhật cấu hình thành công")
 
 
 def get_audit_logs(token: str, action: Optional[str] = None, role: Optional[str] = None, skip: int = 0, limit: int = 100) -> Tuple[bool, Optional[Dict[str, Any]], str]:
@@ -564,14 +510,7 @@ def get_audit_logs(token: str, action: Optional[str] = None, role: Optional[str]
         params["action"] = action
     if role:
         params["role"] = role
-    url = f"{API_BASE_URL}/audit-logs"
-    try:
-        res = requests.get(url, params=params, headers=_auth_headers(token), timeout=10)
-        if res.status_code == 200:
-            return True, res.json(), "OK"
-        return False, None, res.json().get("detail", f"Lỗi: {res.status_code}")
-    except Exception as e:
-        return False, None, str(e)
+    return _request_json("GET", "/audit-logs", token=token, params=params)
 
 
 # ==========================================
@@ -579,27 +518,13 @@ def get_audit_logs(token: str, action: Optional[str] = None, role: Optional[str]
 # ==========================================
 
 def detect_ppe_from_image(image_base64: str, return_annotated: bool = True) -> Tuple[bool, Optional[Dict[str, Any]], str]:
-    url = f"{API_BASE_URL}/ppe/detect"
-    try:
-        response = requests.post(
-            url,
-            json={"image_base64": image_base64, "return_annotated": return_annotated},
-            timeout=10,
-        )
-        if response.status_code == 200:
-            return True, response.json(), "OK"
-        detail = response.json().get("detail", f"Lỗi phân tích PPE: {response.status_code}")
-        return False, None, detail
-    except requests.exceptions.RequestException as e:
-        return False, None, f"Không thể kết nối Backend PPE API: {str(e)}"
+    return _request_json(
+        "POST",
+        "/ppe/detect",
+        json={"image_base64": image_base64, "return_annotated": return_annotated},
+        timeout=10,
+    )
 
 
 def get_ppe_model_info() -> Tuple[bool, Optional[Dict[str, Any]], str]:
-    url = f"{API_BASE_URL}/ppe/info"
-    try:
-        response = requests.get(url, timeout=5)
-        if response.status_code == 200:
-            return True, response.json(), "OK"
-        return False, None, f"Lỗi: {response.status_code}"
-    except requests.exceptions.RequestException:
-        return False, None, "Không thể kết nối Backend."
+    return _request_json("GET", "/ppe/info", timeout=5)

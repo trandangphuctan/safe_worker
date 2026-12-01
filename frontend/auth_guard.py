@@ -52,6 +52,7 @@ def _inject_restore_js() -> None:
                 try { tk = window.parent.localStorage.getItem('sw_admin_token'); } catch(e) {}
             }
             if (tk) {
+                let cookieSet = false;
                 try {
                     document.cookie = "sw_admin_token=" + encodeURIComponent(tk)
                         + ";path=/;max-age=86400;SameSite=Lax";
@@ -61,12 +62,17 @@ def _inject_restore_js() -> None:
                         window.parent.document.cookie = "sw_admin_token="
                             + encodeURIComponent(tk)
                             + ";path=/;max-age=86400;SameSite=Lax";
+                        cookieSet = (window.parent.document.cookie || "").includes("sw_admin_token=");
                     }
                 } catch(e) {}
-                const url = new URL(window.parent.location.href);
-                if (!url.searchParams.get('_tk')) {
-                    url.searchParams.set('_tk', tk);
-                    window.parent.location.replace(url.toString());
+                if (!cookieSet) {
+                    const url = new URL(window.parent.location.href);
+                    if (!url.searchParams.get('_tk')) {
+                        url.searchParams.set('_tk', tk);
+                        window.parent.location.replace(url.toString());
+                    }
+                } else {
+                    window.parent.location.reload();
                 }
             }
         } catch(e) {}

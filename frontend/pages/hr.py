@@ -85,7 +85,7 @@ st.markdown(f"""
         <div style="display:flex;align-items:center;gap:14px;">
             {logo_html}
             <div>
-                <h1>🏢 Hệ thống Quản lý Nhân sự (HR)</h1>
+                <h1>Cổng Quản lý Nhân sự (HR)</h1>
                 <p>Xin chào, <strong>{user.get('full_name')}</strong>
                    (@{user.get('username')}) &nbsp;•&nbsp;
                    Vai trò: <strong>HR</strong> &nbsp;•&nbsp;
@@ -101,59 +101,51 @@ st.markdown(f"""
 with st.sidebar:
     if _AVATAR_PATH.exists():
         try:
-            st.image(str(_AVATAR_PATH), width=60)
+            st.image(str(_AVATAR_PATH), width=56)
         except Exception:
             pass
-    st.markdown("### 🏢 Safe Worker HR")
-    st.markdown(f"👤 **{user.get('full_name')}**")
-    st.markdown(
-        f"<small>Vai trò: <strong>HR</strong></small>",
-        unsafe_allow_html=True,
-    )
-    st.markdown(
-        f"<small>Phạm vi: <strong>{scope_text}</strong></small>",
-        unsafe_allow_html=True,
-    )
+    st.markdown("### Safe Worker HR")
+    st.markdown(f"**{user.get('full_name')}** (`@{user.get('username')}`)")
+    st.caption(f"Vai trò: HR | Phạm vi: {scope_text}")
     st.divider()
-    if st.button("🚪 Đăng xuất", use_container_width=True, type="secondary"):
+    if st.button("Đăng xuất", use_container_width=True, type="secondary"):
         do_logout()
     st.divider()
-    st.page_link("Home.py",       label="🏠 Kiosk Chấm công", icon="🏠")
-    st.page_link("pages/admin.py", label="🛡️ Trang Admin",    icon="🛡️")
+    st.page_link("Home.py", label="Kiosk Chấm công")
 
 # Tabs HR (6 tabs)
 tabs = st.tabs([
-    "📊 Bàn làm việc",
-    "👥 Hồ sơ Nhân viên",
-    "🚪 Duyệt Yêu cầu Ra ngoài",
-    "🕐 Lịch sử Chấm công",
-    "📅 Lịch làm & Nghỉ trưa",
-    "👤 Cá nhân",
+    "Bàn làm việc",
+    "Hồ sơ Nhân viên & Khuôn mặt",
+    "Yêu cầu Ra ngoài",
+    "Lịch sử Chấm công",
+    "Lịch làm & Nghỉ trưa",
+    "Tài khoản cá nhân",
 ])
 
 with tabs[0]:
-    render_hr_dashboard(token)
+    render_hr_dashboard(token, current_user=user)
 
 with tabs[1]:
-    render_workers_management(token, is_admin=False)
+    render_workers_management(token, current_user=user, is_admin=False)
 
 with tabs[2]:
     render_gate_pass_management(token, user)
 
 with tabs[3]:
-    render_attendance_history_view(token)
+    render_attendance_history_view(token, current_user=user)
 
 with tabs[4]:
-    st.subheader("📅 Lịch làm việc & Thời gian Nghỉ trưa")
+    st.subheader("Lịch làm việc & Thời gian Nghỉ trưa")
     st.caption("HR chỉ có quyền xem. Liên hệ ADMIN để thay đổi cấu hình.")
     ok_s, res_s, msg_s = get_system_settings(token)
     if ok_s and res_s:
         s_map = {s["key"]: s["value"] for s in res_s.get("data", [])}
         st.info(f"""
-- ⏰ **Giờ bắt đầu làm việc:** `{s_map.get('work_start_time', '08:00')}`
-- ⏰ **Giờ kết thúc ca làm việc:** `{s_map.get('work_end_time', '17:00')}`
-- 🍱 **Nghỉ trưa:** `{s_map.get('lunch_break_start', '12:00')} - {s_map.get('lunch_break_end', '13:00')}`
-- ⏳ **Thời gian ân hạn đi trễ:** `{s_map.get('late_grace_period_mins', '15')} phút`
+- **Giờ bắt đầu làm việc:** `{s_map.get('work_start_time', '08:00')}`
+- **Giờ kết thúc ca làm việc:** `{s_map.get('work_end_time', '17:00')}`
+- **Nghỉ trưa:** `{s_map.get('lunch_break_start', '12:00')} - {s_map.get('lunch_break_end', '13:00')}`
+- **Thời gian ân hạn đi trễ:** `{s_map.get('late_grace_period_mins', '15')} phút`
         """)
     else:
         st.warning(f"Không thể tải thông tin lịch làm việc: {msg_s}")

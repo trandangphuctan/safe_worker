@@ -120,17 +120,31 @@ def update_account(
             detail="Bạn không thể tự khóa chính tài khoản đang đăng nhập."
         )
 
+    role_val = data.role.strip().upper() if data.role else None
+    if role_val is not None and role_val not in ("ADMIN", "HR"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Vai trò (role) không hợp lệ. Chỉ chấp nhận ADMIN hoặc HR."
+        )
+
+    status_val = data.status.strip().upper() if data.status else None
+    if status_val is not None and status_val not in ("ACTIVE", "LOCKED"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Trạng thái tài khoản không hợp lệ. Chỉ chấp nhận ACTIVE hoặc LOCKED."
+        )
+
     pw_hash = auth_service.hash_password(data.password) if data.password else None
 
     updated_user = admin_repository.update(
         db=db,
         admin=user,
-        full_name=data.full_name,
-        role=data.role,
-        status=data.status,
-        department_scope=data.department_scope,
-        email=data.email,
-        phone=data.phone,
+        full_name=data.full_name.strip() if data.full_name else None,
+        role=role_val,
+        status=status_val,
+        department_scope=data.department_scope.strip() if data.department_scope else None,
+        email=data.email.strip() if data.email is not None and data.email.strip() else data.email,
+        phone=data.phone.strip() if data.phone is not None and data.phone.strip() else data.phone,
         password_hash=pw_hash,
     )
 

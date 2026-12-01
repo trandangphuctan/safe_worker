@@ -298,53 +298,83 @@ class TestSafeWorkerPPELogic(unittest.TestCase):
     # ─────────────────────────────────────────────────────────────
     def test_case_14_attendance_enforces_ppe(self):
         print("\n--- TEST 14: Nghiệp vụ Chấm công kiểm soát PPE ---")
-        # Giả lập payload request CHECK_IN
+        from unittest.mock import MagicMock
+        from types import SimpleNamespace
+        from backend.app.routers.attendance import clear_capture_cooldown
+
+        mock_db = MagicMock()
+        mock_worker = SimpleNamespace(
+            id=1,
+            worker_code="CN001",
+            full_name="Nguyễn Văn Test",
+            status="ACTIVE",
+            work_area="Khu A",
+            department="Xây dựng",
+        )
+        import base64
+        valid_b64 = base64.b64encode(b"\xff\xd8\xff\xe0" + b"0" * 48).decode("ascii")
         req = AttendanceCaptureRequest(
+            worker_code="CN001",
             action_type="CHECK_IN",
-            image_base64="data:image/jpeg;base64,/9j/4AAQSkZJRg=="
+            image_base64=f"data:image/jpeg;base64,{valid_b64}",
         )
 
-        # 14.1: Khi PPE = FAIL
-        with patch('backend.app.routers.attendance.ppe_detection_service.detect_base64') as mock_ppe:
-            mock_ppe.return_value = {
-                "overall_status": "FAIL",
-                "ppe_pass": False,
-                "status_message": "PPE: KHÔNG ĐẠT",
-                "helmet": False,
-                "safety_vest": True,
-                "workers": [{"reasons": ["NO_HELMET_DETECTED"]}]
-            }
-            resp_fail = capture_attendance(req)
-            self.assertFalse(resp_fail.success, "Chấm công phải từ chối khi PPE FAIL")
-            self.assertIn("Từ chối", resp_fail.message)
+        with patch('backend.app.routers.attendance.worker_repository.get_by_worker_code', return_value=mock_worker), \
+             patch('backend.app.routers.attendance.attendance_repository.get_by_worker_and_date', return_value=None), \
+             patch('backend.app.routers.attendance.attendance_repository.create', return_value=SimpleNamespace(id=10)), \
+             patch('backend.app.routers.attendance.attendance_repository.create_check'), \
+             patch('backend.app.routers.attendance.system_setting_repository.get', side_effect=lambda db, k, d=None: "0" if k == "capture_cooldown_seconds" else d):
 
-        # 14.2: Khi PPE = UNKNOWN
-        with patch('backend.app.routers.attendance.ppe_detection_service.detect_base64') as mock_ppe:
-            mock_ppe.return_value = {
-                "overall_status": "UNKNOWN",
-                "ppe_pass": False,
-                "status_message": "PPE: CHƯA XÁC ĐỊNH",
-                "helmet": False,
-                "safety_vest": False,
-                "workers": [{"reasons": ["HEAD_REGION_CUT_OFF_BY_FRAME"]}]
-            }
-            resp_unknown = capture_attendance(req)
-            self.assertFalse(resp_unknown.success, "Chấm công không được xác nhận khi PPE UNKNOWN")
-            self.assertIn("Chưa thể ghi nhận", resp_unknown.message)
+            # 14.1: Khi PPE = FAIL
+            clear_capture_cooldown()
+            with patch('backend.app.routers.attendance.ppe_detection_service.detect_base64') as mock_ppe:
+                mock_ppe.return_value = {
+                    "overall_status": "FAIL",
+                    "ppe_pass": False,
+                    "status_message": "PPE: KHÔNG ĐẠT",
+                    "helmet": False,
+                    "safety_vest": True,
+                    "helmet_status": "NON_COMPLIANT",
+                    "vest_status": "COMPLIANT",
+                    "workers": [{"reasons": ["NO_HELMET_DETECTED"]}],
+                }
+                resp_fail = capture_attendance(req, db=mock_db)
+                self.assertFalse(resp_fail.success, "Chấm công phải từ chối khi PPE FAIL")
+                self.assertIn("Từ chối", resp_fail.message)
 
-        # 14.3: Khi PPE = PASS
-        with patch('backend.app.routers.attendance.ppe_detection_service.detect_base64') as mock_ppe:
-            mock_ppe.return_value = {
-                "overall_status": "PASS",
-                "ppe_pass": True,
-                "status_message": "PPE: ĐẠT",
-                "helmet": True,
-                "safety_vest": True,
-                "workers": []
-            }
-            resp_pass = capture_attendance(req)
-            self.assertTrue(resp_pass.success, "Chấm công thành công khi PPE PASS")
-            self.assertIn("thành công", resp_pass.message)
+            # 14.2: Khi PPE = UNKNOWN
+            clear_capture_cooldown()
+            with patch('backend.app.routers.attendance.ppe_detection_service.detect_base64') as mock_ppe:
+                mock_ppe.return_value = {
+                    "overall_status": "UNKNOWN",
+                    "ppe_pass": False,
+                    "status_message": "PPE: CHƯA XÁC ĐỊNH",
+                    "helmet": False,
+                    "safety_vest": False,
+                    "helmet_status": "UNKNOWN",
+                    "vest_status": "UNKNOWN",
+                    "workers": [{"reasons": ["HEAD_REGION_CUT_OFF_BY_FRAME"]}],
+                }
+                resp_unknown = capture_attendance(req, db=mock_db)
+                self.assertFalse(resp_unknown.success, "Chấm công không được xác nhận khi PPE UNKNOWN")
+                self.assertIn("Chưa thể xác nhận", resp_unknown.message)
+
+            # 14.3: Khi PPE = PASS
+            clear_capture_cooldown()
+            with patch('backend.app.routers.attendance.ppe_detection_service.detect_base64') as mock_ppe:
+                mock_ppe.return_value = {
+                    "overall_status": "PASS",
+                    "ppe_pass": True,
+                    "status_message": "PPE: ĐẠT",
+                    "helmet": True,
+                    "safety_vest": True,
+                    "helmet_status": "COMPLIANT",
+                    "vest_status": "COMPLIANT",
+                    "workers": [],
+                }
+                resp_pass = capture_attendance(req, db=mock_db)
+                self.assertTrue(resp_pass.success, "Chấm công thành công khi PPE PASS")
+                self.assertIn("thành công", resp_pass.message)
 
         print("-> KẾT QUẢ TEST 14: ĐẠT (Kiểm soát chặt chẽ: FAIL/UNKNOWN từ chối, PASS chấp thuận)")
 

@@ -60,6 +60,9 @@ CREATE TABLE IF NOT EXISTS `workers` (
     `hire_date` DATE NULL,
     `face_image` VARCHAR(255) NULL,
     `face_embedding` LONGTEXT NULL COMMENT 'ArcFace embedding vector (JSON string).',
+    `face_registration_status` VARCHAR(30) NOT NULL DEFAULT 'NOT_REGISTERED' COMMENT 'NOT_REGISTERED, REGISTERING, REGISTERED, REGISTRATION_FAILED',
+    `face_registered_at` DATETIME NULL,
+    `face_registration_notes` TEXT NULL,
     `status` VARCHAR(20) NOT NULL DEFAULT 'ACTIVE',
     `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
@@ -71,6 +74,10 @@ CREATE TABLE IF NOT EXISTS `face_embeddings` (
     `worker_id` INT NOT NULL,
     `embedding` JSON NOT NULL,
     `model_name` VARCHAR(50) NOT NULL,
+    `model_version` VARCHAR(50) NULL,
+    `pose_type` VARCHAR(20) NULL COMMENT 'FRONT, LEFT, RIGHT',
+    `quality_score` FLOAT NULL,
+    `is_active` TINYINT(1) NOT NULL DEFAULT 1,
     `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT `fk_face_embeddings_worker`
         FOREIGN KEY (`worker_id`) REFERENCES `workers` (`id`)
@@ -105,8 +112,13 @@ CREATE TABLE IF NOT EXISTS `attendance_checks` (
     `liveness_score` FLOAT NULL,
     `helmet_detected` TINYINT(1) NULL,
     `vest_detected` TINYINT(1) NULL,
+    `helmet_status` VARCHAR(20) NULL COMMENT 'COMPLIANT, NON_COMPLIANT, UNKNOWN',
+    `vest_status` VARCHAR(20) NULL COMMENT 'COMPLIANT, NON_COMPLIANT, UNKNOWN',
     `ppe_confidence` FLOAT NULL,
     `result` VARCHAR(20) NOT NULL COMMENT 'PASS, FAIL, UNKNOWN',
+    `face_status` VARCHAR(30) NULL COMMENT 'NOT_INTEGRATED, MATCHED, UNKNOWN_FACE, LIVENESS_FAILED',
+    `failure_reason` TEXT NULL,
+    `work_area` VARCHAR(100) NULL,
     `image_path` VARCHAR(255) NULL,
     `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT `fk_attendance_checks_attendance`
