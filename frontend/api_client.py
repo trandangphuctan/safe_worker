@@ -232,6 +232,109 @@ def cancel_face_registration(worker_id: int, token: str) -> Tuple[bool, Optional
 
 
 # ==========================================
+# 3D Face Scan & ArcFace Enrollment API (v2.1)
+# ==========================================
+
+def get_face_scan_capabilities(token: str) -> Tuple[bool, Optional[Dict[str, Any]], str]:
+    """Năng lực hiện có của pipeline (ArcFace weights, engine Face Mesh)."""
+    return _request_json("GET", "/face-scan/capabilities", token=token, timeout=30)
+
+
+def get_face_scan_technical_logs(token: str, limit: int = 100) -> Tuple[bool, Optional[Dict[str, Any]], str]:
+    """Nhật ký kỹ thuật các phiên quét — chỉ ADMIN (trang kỹ thuật)."""
+    return _request_json("GET", "/face-scan/sessions", token=token, params={"limit": limit}, timeout=30)
+
+
+def get_face_consent(worker_id: int, token: str) -> Tuple[bool, Optional[Dict[str, Any]], str]:
+    return _request_json("GET", f"/workers/{worker_id}/face-consent", token=token, timeout=10)
+
+
+def grant_face_consent(
+    worker_id: int,
+    token: str,
+    consent_version: str = "1.0",
+    notes: Optional[str] = None,
+    granted: bool = True,
+) -> Tuple[bool, Optional[Dict[str, Any]], str]:
+    return _request_json(
+        "POST",
+        f"/workers/{worker_id}/face-consent",
+        token=token,
+        json={
+            "consent_version": consent_version,
+            "method": "HR_WITNESSED",
+            "notes": notes,
+            "granted": granted,
+        },
+        timeout=15,
+        success_msg="Đã ghi nhận đồng ý sinh trắc học.",
+    )
+
+
+def start_face_scan(
+    worker_id: int,
+    token: str,
+    is_re_register: bool = False,
+    scan_type: str = "RGB_ESTIMATED_MESH",
+    consent_ack: bool = True,
+) -> Tuple[bool, Optional[Dict[str, Any]], str]:
+    return _request_json(
+        "POST",
+        f"/workers/{worker_id}/face-scan/sessions",
+        token=token,
+        json={
+            "is_re_register": is_re_register,
+            "scan_type": scan_type,
+            "consent_ack": consent_ack,
+        },
+        timeout=90,
+        success_msg="Đã tạo phiên quét 3D.",
+    )
+
+
+def get_face_scan_session(worker_id: int, scan_id: str, token: str) -> Tuple[bool, Optional[Dict[str, Any]], str]:
+    return _request_json("GET", f"/workers/{worker_id}/face-scan/sessions/{scan_id}", token=token, timeout=15)
+
+
+def get_latest_face_scan(worker_id: int, token: str) -> Tuple[bool, Optional[Dict[str, Any]], str]:
+    return _request_json("GET", f"/workers/{worker_id}/face-scan/latest", token=token, timeout=15)
+
+
+def complete_face_scan(worker_id: int, scan_id: str, token: str) -> Tuple[bool, Optional[Dict[str, Any]], str]:
+    return _request_json(
+        "POST",
+        f"/workers/{worker_id}/face-scan/sessions/{scan_id}/complete",
+        token=token,
+        timeout=120,
+        success_msg="Hoàn tất quét 3D.",
+    )
+
+
+def delete_face_scan(worker_id: int, scan_id: str, token: str) -> Tuple[bool, Optional[Dict[str, Any]], str]:
+    return _request_json(
+        "DELETE",
+        f"/workers/{worker_id}/face-scan/sessions/{scan_id}",
+        token=token,
+        timeout=30,
+        success_msg="Đã xóa dữ liệu quét.",
+    )
+
+
+def download_face_scan_model(
+    worker_id: int, scan_id: str, token: str, fmt: str = "glb"
+) -> Tuple[bool, Optional[bytes], str]:
+    """Tải mô hình 3D (GLB/OBJ/PLY) — backend kiểm tra quyền và ghi audit log."""
+    url = f"{API_BASE_URL}/workers/{worker_id}/face-scan/sessions/{scan_id}/model"
+    try:
+        res = requests.get(url, params={"format": fmt}, headers=_auth_headers(token), timeout=60)
+        if res.status_code == 200:
+            return True, res.content, "OK"
+        return False, None, _extract_error(res)
+    except requests.exceptions.RequestException:
+        return False, None, "Không thể kết nối tới Backend để tải mô hình."
+
+
+# ==========================================
 # Attendance, PPE Monitoring, Face Logs & Reports API
 # ==========================================
 

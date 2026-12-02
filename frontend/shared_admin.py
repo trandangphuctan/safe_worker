@@ -42,18 +42,24 @@ from frontend.api_client import (
     create_work_area,
     delete_account,
     delete_department,
+    delete_face_scan,
     delete_work_area,
     download_attendance_report,
+    download_face_scan_model,
     get_accounts_list,
     get_admin_dashboard_metrics,
     get_attendance_history,
     get_attendance_reports,
     get_audit_logs,
     get_departments_list,
+    get_face_consent,
     get_face_logs,
+    get_face_scan_capabilities,
+    get_face_scan_technical_logs,
     get_gate_passes,
     get_hr_dashboard_metrics,
     get_late_workers,
+    get_latest_face_scan,
     get_ppe_logs,
     get_ppe_model_info,
     get_system_settings,
@@ -62,7 +68,7 @@ from frontend.api_client import (
     get_work_areas_list,
     get_worker_detail,
     get_workers_list,
-    get_workers_summary,
+    grant_face_consent,
     login_admin,
     logout_session,
     mark_gate_pass_outside,
@@ -75,6 +81,8 @@ from frontend.api_client import (
     update_work_area,
     update_worker,
 )
+
+from frontend.face_scan_component import render_face_scan_3d
 
 
 # ══════════════════════════════════════════════
@@ -89,10 +97,26 @@ WORKER_STATUS_LABELS = {
 
 FACE_STATUS_LABELS = {
     "NOT_REGISTERED": "Chưa đăng ký",
-    "REGISTERING": "Đã thu thập (chờ ArcFace)",
+    "SCANNING": "Đang quét 3D",
+    "SCAN_COMPLETED": "Đã quét xong",
+    "PROCESSING": "Đang xử lý",
     "REGISTERED": "Đã đăng ký",
-    "REGISTRATION_FAILED": "Thu thập lỗi",
+    "WAITING_FOR_MODEL": "Chờ model ArcFace",
+    "REGISTRATION_FAILED": "Đăng ký thất bại",
+    "REGISTERING": "Đã thu thập (legacy, chờ ArcFace)",
 }
+
+# Thứ tự hiển thị trong bộ lọc trạng thái khuôn mặt
+FACE_STATUS_FILTER_OPTIONS = [
+    "ALL",
+    "NOT_REGISTERED",
+    "SCANNING",
+    "SCAN_COMPLETED",
+    "PROCESSING",
+    "REGISTERED",
+    "WAITING_FOR_MODEL",
+    "REGISTRATION_FAILED",
+]
 
 
 def _b64_file(path: Path) -> str:
@@ -150,8 +174,12 @@ def face_status_badge_html(face_status: Optional[str]) -> str:
     cfg = {
         "REGISTERED": ("badge-ok", "Đã đăng ký"),
         "REGISTERING": ("badge-info", "Chờ Phase 2"),
+        "SCANNING": ("badge-info", "Đang quét 3D"),
+        "SCAN_COMPLETED": ("badge-info", "Đã quét xong"),
+        "PROCESSING": ("badge-info", "Đang xử lý"),
+        "WAITING_FOR_MODEL": ("badge-warn", "Chờ model ArcFace"),
         "NOT_REGISTERED": ("badge-warn", "Chưa đăng ký"),
-        "REGISTRATION_FAILED": ("badge-danger", "Thu thập lỗi"),
+        "REGISTRATION_FAILED": ("badge-danger", "Đăng ký lỗi"),
     }.get(st_val, ("badge-muted", st_val))
     return f'<span class="sw-badge {cfg[0]}">{cfg[1]}</span>'
 
@@ -289,6 +317,67 @@ def inject_css() -> None:
         text-transform: uppercase;
         letter-spacing: 0.04em;
     }
+
+    /* ── Wizard đăng ký công nhân ── */
+    .sw-steps {
+        display: flex; align-items: center; gap: 12px;
+        background: #0f172a; border: 1px solid #1e293b; border-radius: 12px;
+        padding: 14px 18px; margin-bottom: 18px;
+    }
+    .sw-step { display: flex; align-items: center; gap: 9px; flex: 0 0 auto; }
+    .sw-step-num {
+        width: 30px; height: 30px; border-radius: 50%;
+        display: flex; align-items: center; justify-content: center;
+        font-size: 12.5px; font-weight: 800;
+        background: rgba(148,163,184,.12); color: #94a3b8;
+        border: 1px solid rgba(148,163,184,.25);
+        flex: 0 0 auto;
+    }
+    .sw-step-lbl { font-size: 12px; font-weight: 600; color: #64748b; white-space: nowrap; }
+    .sw-step.active .sw-step-num {
+        background: rgba(34,211,238,.16); color: #22d3ee;
+        border-color: rgba(34,211,238,.55); box-shadow: 0 0 14px rgba(34,211,238,.25);
+    }
+    .sw-step.active .sw-step-lbl { color: #f1f5f9; }
+    .sw-step.done .sw-step-num {
+        background: rgba(16,185,129,.16); color: #34d399; border-color: rgba(16,185,129,.5);
+    }
+    .sw-step.done .sw-step-lbl { color: #a7f3d0; }
+    .sw-step-line { flex: 1 1 auto; height: 2px; border-radius: 2px; background: #1e293b; min-width: 24px; }
+    .sw-step-line.done { background: linear-gradient(90deg, #059669, #22d3ee); }
+
+    .sw-summary {
+        display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+        gap: 14px; background: #0f172a; border: 1px solid #1e293b;
+        border-radius: 12px; padding: 14px 16px; margin: 6px 0 14px;
+    }
+    .sw-summary > div { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+    .sw-summary .k {
+        font-size: 10px; font-weight: 700; letter-spacing: .06em;
+        text-transform: uppercase; color: #64748b;
+    }
+    .sw-summary .v {
+        font-size: 13.5px; font-weight: 600; color: #e2e8f0;
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .sw-summary .v.ok { color: #34d399; }
+
+    .sw-success {
+        text-align: center; padding: 26px 18px 22px; margin-bottom: 16px;
+        border-radius: 16px; border: 1px solid rgba(16,185,129,.35);
+        background: radial-gradient(120% 120% at 50% 0%, rgba(16,185,129,.14) 0%, rgba(15,23,42,.6) 60%);
+    }
+    .sw-success-ico {
+        width: 52px; height: 52px; margin: 0 auto 12px; border-radius: 50%;
+        display: flex; align-items: center; justify-content: center;
+        font-size: 24px; font-weight: 700; color: #052e21;
+        background: linear-gradient(135deg, #34d399, #10b981);
+        box-shadow: 0 0 26px rgba(16,185,129,.45);
+    }
+    .sw-success-t {
+        font-size: 18px; font-weight: 800; letter-spacing: .04em; color: #f0fdf4;
+    }
+    .sw-success-s { font-size: 12.5px; color: #94a3b8; margin-top: 6px; }
 </style>
 """,
         unsafe_allow_html=True,
@@ -422,9 +511,13 @@ def render_login_page(redirect_role: str = "") -> None:
 # TABLE HELPERS
 # ══════════════════════════════════════════════
 
-def _render_attendance_table(records: list) -> None:
-    col_w = [1.0, 1.8, 1.3, 1.2, 1.2, 1.2, 0.9, 1.1, 1.0]
-    headers = ["Mã CN", "Họ tên", "Phòng ban", "Ngày", "Vào ca", "Ra ca", "Thời lượng", "Trạng thái", "PPE cuối"]
+def _render_attendance_table(records: list, show_department: bool = True) -> None:
+    if show_department:
+        col_w = [1.0, 1.8, 1.3, 1.2, 1.2, 1.2, 0.9, 1.1, 1.0]
+        headers = ["Mã CN", "Họ tên", "Phòng ban", "Ngày", "Vào ca", "Ra ca", "Thời lượng", "Trạng thái", "PPE cuối"]
+    else:
+        col_w = [1.0, 2.0, 1.2, 1.2, 1.2, 0.9, 1.1, 1.0]
+        headers = ["Mã CN", "Họ tên", "Ngày", "Vào ca", "Ra ca", "Thời lượng", "Trạng thái", "PPE cuối"]
     hd = st.columns(col_w)
     for c, h in zip(hd, headers):
         c.markdown(f"<span class='sw-table-head'>{h}</span>", unsafe_allow_html=True)
@@ -440,18 +533,21 @@ def _render_attendance_table(records: list) -> None:
         row = st.columns(col_w)
         row[0].markdown(f"`{r.get('worker_code', '')}`")
         row[1].markdown(f"**{r.get('worker_name', '')}**")
-        row[2].markdown(r.get("department") or "—")
-        row[3].markdown(fmt_date(r.get("work_date")))
-        row[4].markdown(fmt_datetime(r.get("check_in")))
-        row[5].markdown(fmt_datetime(r.get("check_out")))
-        row[6].markdown(fmt_duration(r.get("work_duration_minutes")))
+        idx = 2
+        if show_department:
+            row[idx].markdown(r.get("department") or "—")
+            idx += 1
+        row[idx].markdown(fmt_date(r.get("work_date")))
+        row[idx + 1].markdown(fmt_datetime(r.get("check_in")))
+        row[idx + 2].markdown(fmt_datetime(r.get("check_out")))
+        row[idx + 3].markdown(fmt_duration(r.get("work_duration_minutes")))
         st_cls, st_txt = status_map.get(r.get("status", ""), ("badge-muted", r.get("status", "—")))
-        row[7].markdown(f"<span class='sw-badge {st_cls}'>{st_txt}</span>", unsafe_allow_html=True)
+        row[idx + 4].markdown(f"<span class='sw-badge {st_cls}'>{st_txt}</span>", unsafe_allow_html=True)
         checks = r.get("checks", [])
         if checks:
-            row[8].markdown(ppe_badge_html(checks[-1].get("result", "UNKNOWN")), unsafe_allow_html=True)
+            row[idx + 5].markdown(ppe_badge_html(checks[-1].get("result", "UNKNOWN")), unsafe_allow_html=True)
         else:
-            row[8].markdown("—")
+            row[idx + 5].markdown("—")
         st.markdown("<hr style='margin:2px 0;border-color:#0f172a;'>", unsafe_allow_html=True)
 
 
@@ -656,6 +752,95 @@ def render_face_recognition_logs_view(token: str) -> None:
     st.dataframe(df, use_container_width=True, hide_index=True)
 
 
+def render_face_id_technical_view(token: str) -> None:
+    """
+    Trang KỸ THUẬT (chỉ ADMIN): thông số pipeline Face ID mà giao diện nghiệp vụ HR đã ẩn.
+    Không hiển thị vector embedding hay đường dẫn ảnh sinh trắc.
+    """
+    st.subheader("Face ID — Nhật ký kỹ thuật")
+    st.caption(
+        "Trang dành cho quản trị viên: số đỉnh/tam giác của mô hình ước lượng, số embedding, "
+        "phiên bản model và trạng thái ArcFace. Không hiển thị trong nghiệp vụ HR."
+    )
+
+    ok_cap, cap, _ = get_face_scan_capabilities(token)
+    if ok_cap and cap:
+        arc = cap.get("arcface", {})
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("ArcFace", "Sẵn sàng" if arc.get("available") else "Chưa có weights")
+        c2.metric("Model version", arc.get("model_version") or "—")
+        c3.metric("Embedding dim", arc.get("embedding_dim") or "—")
+        c4.metric("Depth thật", "Có" if cap.get("depth_supported") else "Không (RGB ước lượng)")
+        if not arc.get("available") and arc.get("error"):
+            st.warning(arc["error"])
+
+    limit = st.slider("Số phiên gần nhất", 10, 200, 50, step=10, key="tech_scan_limit")
+    ok, data, msg = get_face_scan_technical_logs(token, limit=int(limit))
+    if not ok or not data:
+        st.error(f"Không tải được nhật ký kỹ thuật: {msg}")
+        return
+
+    rows = data.get("data") or []
+    if not rows:
+        st.info("Chưa có phiên quét khuôn mặt nào.")
+        return
+
+    df = pd.DataFrame(
+        [
+            {
+                "Thời gian": fmt_datetime(r.get("started_at")),
+                "Mã CN": r.get("worker_code"),
+                "Họ tên": r.get("worker_name"),
+                "Trạng thái": r.get("status"),
+                "Loại mô hình": r.get("scan_type"),
+                "Đỉnh": r.get("vertex_count"),
+                "Tam giác": r.get("triangle_count"),
+                "Landmark": r.get("landmark_count"),
+                "Frame nhận/từ chối": f"{r.get('frames_accepted')}/{r.get('frames_rejected')}",
+                "ArcFace": r.get("arcface_status"),
+                "Model version": r.get("arcface_model_version") or "—",
+                "Embedding": r.get("embeddings_created"),
+                "Kết quả": r.get("resulting_face_status"),
+            }
+            for r in rows
+        ]
+    )
+    st.dataframe(df, use_container_width=True, hide_index=True)
+
+    st.markdown("#### Tải mô hình 3D (ước lượng)")
+    st.caption("Mô hình dựng từ landmark MediaPipe trên webcam RGB — không phải dữ liệu depth thật.")
+    sel = st.selectbox(
+        "Chọn phiên quét",
+        options=[f"{r['worker_code']} · {r['started_at']} · {r['scan_id'][:8]}" for r in rows],
+        key="tech_scan_pick",
+    )
+    if sel:
+        idx = [f"{r['worker_code']} · {r['started_at']} · {r['scan_id'][:8]}" for r in rows].index(sel)
+        row = rows[idx]
+        fmt_map = {"GLB": "glb", "OBJ": "obj", "PLY": "ply"}
+        cols = st.columns(3)
+        for col, (fmt, ext) in zip(cols, fmt_map.items()):
+            with col:
+                cache_key = f"_tech_model_{row['scan_id']}_{ext}"
+                if st.button(f"Lấy {fmt}", key=f"tech_fetch_{row['scan_id']}_{ext}", use_container_width=True):
+                    ok_d, blob, msg_d = download_face_scan_model(
+                        row["worker_id"], row["scan_id"], token, ext
+                    )
+                    if ok_d and blob:
+                        st.session_state[cache_key] = blob
+                    else:
+                        st.error(msg_d)
+                if st.session_state.get(cache_key):
+                    st.download_button(
+                        f"⬇ Lưu {fmt}",
+                        data=st.session_state[cache_key],
+                        file_name=f"{row['worker_code']}_{row['scan_id'][:8]}.{ext}",
+                        mime="application/octet-stream",
+                        key=f"tech_dl_{row['scan_id']}_{ext}",
+                        use_container_width=True,
+                    )
+
+
 def render_reports_view(token: str) -> None:
     st.subheader("Báo cáo Tổng hợp Chấm công & An toàn PPE")
 
@@ -762,11 +947,9 @@ def render_hr_dashboard(token: str, current_user: Optional[dict] = None) -> None
         st.error(f"Không thể tải số liệu HR: {msg}")
         return
 
-    scope_val = _effective_hr_scope(current_user) or "Toàn bộ phòng ban"
     st.markdown(
         f"""
     <div class="sw-section-bar" style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px;">
-        <div><strong>Phạm vi quản lý:</strong> <code>{scope_val}</code></div>
         <div><strong>Ca làm việc:</strong> <code>{metrics.get('work_time_info')}</code></div>
         <div><strong>Nghỉ trưa:</strong> <code>{metrics.get('lunch_break_info')}</code></div>
         <div><strong>Ngày:</strong> <code>{metrics.get('today')}</code></div>
@@ -789,25 +972,6 @@ def render_hr_dashboard(token: str, current_user: Optional[dict] = None) -> None
     _kpi_card(r2[2], metrics.get("late_workers_count", 0), "Đi trễ hôm nay", "warn", f"Cảnh báo PPE: {metrics.get('ppe_alerts_today', 0)}")
     _kpi_card(r2[3], metrics.get("pending_gate_pass_count", 0), "Đơn ra ngoài chờ duyệt", "warn", f"Đang ngoài: {metrics.get('outside_workers_count', 0)} · Quá hạn: {metrics.get('overdue_gate_pass_count', 0)}")
 
-    # Thống kê theo Phòng ban & Khu vực thực tế từ DB
-    sum_ok, sum_data, _ = get_workers_summary(token)
-    if sum_ok and sum_data:
-        c_dept, c_area = st.columns(2, gap="large")
-        with c_dept:
-            st.markdown("#### Phân bổ theo Phòng ban")
-            depts = sum_data.get("by_department", [])
-            if depts:
-                st.dataframe(pd.DataFrame(depts).rename(columns={"department": "Phòng ban", "count": "Số công nhân"}), use_container_width=True, hide_index=True)
-            else:
-                st.info("Chưa có dữ liệu phòng ban.")
-        with c_area:
-            st.markdown("#### Phân bổ theo Khu vực làm việc")
-            areas = sum_data.get("by_work_area", [])
-            if areas:
-                st.dataframe(pd.DataFrame(areas).rename(columns={"work_area": "Khu vực", "count": "Số công nhân"}), use_container_width=True, hide_index=True)
-            else:
-                st.info("Chưa có dữ liệu khu vực.")
-
     st.divider()
     tab_unmarked, tab_late = st.tabs(["Chưa CHECK IN hôm nay", "Danh sách đi trễ hôm nay"])
     with tab_unmarked:
@@ -821,8 +985,6 @@ def render_hr_dashboard(token: str, current_user: Optional[dict] = None) -> None
                         {
                             "Mã CN": w.get("worker_code"),
                             "Họ tên": w.get("full_name"),
-                            "Phòng ban": w.get("department") or "—",
-                            "Khu vực": w.get("work_area") or "—",
                             "SĐT": w.get("phone") or "—",
                         }
                         for w in ulist
@@ -832,109 +994,339 @@ def render_hr_dashboard(token: str, current_user: Optional[dict] = None) -> None
                 hide_index=True,
             )
         else:
-            st.success("Tất cả công nhân trong phạm vi đều đã CHECK IN hôm nay.")
+            st.success("Tất cả công nhân đều đã CHECK IN hôm nay.")
 
     with tab_late:
         l_ok, l_data, _ = get_late_workers(token)
         if l_ok and l_data and l_data.get("data"):
-            _render_attendance_table(l_data["data"])
+            _render_attendance_table(l_data["data"], show_department=False)
         else:
             st.success("Không có lượt đi trễ nào trong ngày hôm nay.")
 
 
-def _render_face_registration_prep_panel(token: str, worker: dict) -> None:
-    """
-    Giao diện chuẩn bị đăng ký / đăng ký lại khuôn mặt đa góc (FRONT / LEFT / RIGHT) cho Phase 2.
-    KHÔNG giả lập embedding ArcFace, KHÔNG báo REGISTERED khi chưa có model thật.
-    """
-    wid = worker["id"]
-    wcode = worker["worker_code"]
-    face_st = worker.get("face_registration_status", "NOT_REGISTERED")
-    is_re_register = bool(worker.get("has_face_embedding")) or face_st == "REGISTERED"
+def _scan_event_once(worker_id: int, val: dict) -> bool:
+    """Chỉ xử lý mỗi sự kiện của component đúng một lần (component trả lại value mỗi rerun)."""
+    if not isinstance(val, dict) or not val.get("event"):
+        return False
+    key = f"_scan_evt_{worker_id}_{val.get('scan_id') or 'x'}_{val['event']}"
+    if st.session_state.get(key):
+        return False
+    st.session_state[key] = True
+    return True
 
-    st.markdown(f"#### Chuẩn bị Đăng ký Khuôn mặt: `{wcode}` — {worker.get('full_name')}")
-    st.markdown(f"Trạng thái hiện tại: {face_status_badge_html(face_st)}", unsafe_allow_html=True)
-    if worker.get("face_registration_notes"):
-        st.caption(f"Ghi chú: {worker['face_registration_notes']}")
 
-    if is_re_register:
-        st.info("Chế độ Đăng ký lại: Dữ liệu sinh trắc học cũ (nếu có) sẽ được giữ nguyên nếu quy trình mới thất bại hoặc bị hủy.")
+def _render_consent_gate(token: str, worker: dict) -> bool:
+    """Cổng đồng ý thu thập dữ liệu sinh trắc học. Trả True nếu đã có consent."""
+    ok, res, _ = get_face_consent(worker["id"], token)
+    if ok and res and res.get("consent_granted"):
+        st.caption(
+            f"Đã có đồng ý thu thập dữ liệu khuôn mặt (ghi nhận bởi @{res.get('granted_by')} · "
+            f"{fmt_datetime(res.get('granted_at'))})."
+        )
+        return True
+
+    with st.container(border=True):
+        st.markdown("**Đồng ý thu thập dữ liệu khuôn mặt**")
+        st.caption(
+            "HR giải thích mục đích (chấm công và kiểm tra PPE) và xác nhận công nhân đồng ý "
+            "trước khi đăng ký khuôn mặt."
+        )
+        ack = st.checkbox(
+            f"Công nhân {worker.get('full_name')} ({worker.get('worker_code')}) đã đồng ý.",
+            key=f"consent_ack_{worker['id']}",
+        )
+        if st.button("Ghi nhận đồng ý", key=f"btn_consent_{worker['id']}", disabled=not ack, type="primary"):
+            ok_c, _, msg_c = grant_face_consent(worker["id"], token, notes="Xác nhận tại HR Portal")
+            if ok_c:
+                st.rerun()
+            else:
+                st.error(msg_c)
+    st.info("Cần ghi nhận đồng ý trước khi bắt đầu đăng ký khuôn mặt.")
+    return False
+
+
+def _render_face_id_panel(
+    token: str,
+    worker: dict,
+    *,
+    is_reregister: bool,
+    context: str,
+    on_confirmed=None,
+    on_cancelled=None,
+) -> None:
+    """
+    Bước 2 — Đăng ký Face ID.
+
+    Chỉ hiển thị thông tin nghiệp vụ. Toàn bộ thông số kỹ thuật (landmark, embedding,
+    model version, scan id…) nằm trong log nội bộ và trang kỹ thuật của ADMIN.
+    """
+    if not _render_consent_gate(token, worker):
+        return
+
+    if is_reregister:
+        st.caption(
+            "Đăng ký lại sẽ thay thế dữ liệu khuôn mặt cũ **chỉ khi** quá trình mới thành công."
+        )
+
+    val = render_face_scan_3d(
+        token=token,
+        worker_id=worker["id"],
+        worker_code=worker.get("worker_code") or "",
+        worker_name=worker.get("full_name") or "",
+        is_reregister=is_reregister,
+        key=f"face_id_{context}_{worker['id']}",
+    )
+
+    if _scan_event_once(worker["id"], val):
+        if val["event"] == "scan_confirmed" and on_confirmed:
+            on_confirmed(val)
+            return
+        if val["event"] == "scan_cancelled" and on_cancelled:
+            on_cancelled()
+            return
+
+
+# ══════════════════════════════════════════════
+# WIZARD ĐĂNG KÝ CÔNG NHÂN (3 bước)
+# ══════════════════════════════════════════════
+
+_WIZARD_STEPS = [
+    ("1", "Thông tin công nhân"),
+    ("2", "Đăng ký khuôn mặt"),
+    ("3", "Hoàn tất"),
+]
+
+
+def _wizard_state() -> dict:
+    if "reg_wizard" not in st.session_state:
+        st.session_state["reg_wizard"] = {"step": 1, "worker": None, "result": None}
+    return st.session_state["reg_wizard"]
+
+
+def _wizard_reset() -> None:
+    st.session_state.pop("reg_wizard", None)
+
+
+def _render_step_indicator(step: int) -> None:
+    """Thanh 3 bước: Thông tin → Face ID → Hoàn tất."""
+    cells = []
+    for idx, (num, label) in enumerate(_WIZARD_STEPS, start=1):
+        if idx < step:
+            state = "done"
+            mark = "✓"
+        elif idx == step:
+            state = "active"
+            mark = num
+        else:
+            state = "todo"
+            mark = num
+        cells.append(
+            f"<div class='sw-step {state}'>"
+            f"<div class='sw-step-num'>{mark}</div>"
+            f"<div class='sw-step-lbl'>{label}</div>"
+            f"</div>"
+        )
+        if idx < len(_WIZARD_STEPS):
+            cls = "done" if idx < step else "todo"
+            cells.append(f"<div class='sw-step-line {cls}'></div>")
+    st.markdown(f"<div class='sw-steps'>{''.join(cells)}</div>", unsafe_allow_html=True)
+
+
+def _render_wizard_step1(token: str, hr_scope: Optional[str]) -> None:
+    st.markdown("#### Thông tin công nhân")
+    st.caption("Điền thông tin hồ sơ. Sau khi lưu, hệ thống chuyển ngay sang đăng ký khuôn mặt.")
+
+    with st.form("reg_worker_form"):
+        f_c1, f_c2 = st.columns(2)
+        with f_c1:
+            w_code = st.text_input("Mã công nhân *", placeholder="VD: CN002")
+            w_name = st.text_input("Họ và tên *", placeholder="Nguyễn Văn B")
+            w_dob = st.date_input(
+                "Ngày sinh", value=None, min_value=date(1950, 1, 1), max_value=date.today(),
+                format="DD/MM/YYYY",
+            )
+            w_gender = st.selectbox("Giới tính", ["", "Nam", "Nữ", "Khác"])
+        with f_c2:
+            w_phone = st.text_input("Số điện thoại", placeholder="0901234567")
+            w_hire = st.date_input("Ngày vào làm", value=date.today(), format="DD/MM/YYYY")
+            w_st = st.selectbox(
+                "Trạng thái làm việc",
+                ["ACTIVE", "INACTIVE", "SUSPENDED"],
+                format_func=lambda x: WORKER_STATUS_LABELS.get(x, x),
+            )
+            st.text_input("Phòng ban", value=hr_scope or "Toàn bộ", disabled=True)
+
+        submitted = st.form_submit_button(
+            "LƯU VÀ TIẾP TỤC  →", type="primary", use_container_width=True
+        )
+
+    if not submitted:
+        return
+
+    errors: List[str] = []
+    code_up = (w_code or "").strip().upper()
+    if not code_up:
+        errors.append("Mã công nhân là bắt buộc.")
+    if not (w_name or "").strip():
+        errors.append("Họ và tên là bắt buộc.")
+    if w_phone and not validate_phone(w_phone):
+        errors.append("Số điện thoại không đúng định dạng (VD: 0901234567).")
+
+    if not errors:
+        chk_ok, exists = check_worker_code_exists(code_up, token)
+        if not chk_ok:
+            errors.append("Không kiểm tra được mã công nhân. Vui lòng thử lại.")
+        elif exists:
+            errors.append(f"Mã công nhân “{code_up}” đã tồn tại. Vui lòng chọn mã khác.")
+
+    if errors:
+        for err in errors:
+            st.error(err)
+        return
+
+    payload = {
+        "worker_code": code_up,
+        "full_name": w_name.strip(),
+        "date_of_birth": str(w_dob) if w_dob else None,
+        "gender": w_gender or None,
+        "phone": w_phone.strip() if w_phone else None,
+        "department": hr_scope or None,
+        "work_area": None,
+        "position": None,
+        "hire_date": str(w_hire) if w_hire else None,
+        "status": w_st,
+        "face_image_base64": None,
+    }
+    ok_reg, res_reg, msg_reg = register_worker(payload, token)
+    if ok_reg and res_reg and res_reg.get("data"):
+        ws = _wizard_state()
+        ws["worker"] = res_reg["data"]
+        ws["step"] = 2
+        st.rerun()
+    else:
+        st.error(msg_reg or "Không lưu được hồ sơ công nhân.")
+
+
+def _render_wizard_step2(token: str) -> None:
+    ws = _wizard_state()
+    worker = ws.get("worker") or {}
+    if not worker:
+        ws["step"] = 1
+        st.rerun()
+        return
+
+    # Tóm tắt hồ sơ vừa lưu
+    st.markdown(
+        f"<div class='sw-summary'>"
+        f"<div><span class='k'>Mã công nhân</span><span class='v'>{worker.get('worker_code')}</span></div>"
+        f"<div><span class='k'>Họ và tên</span><span class='v'>{worker.get('full_name')}</span></div>"
+        f"<div><span class='k'>Số điện thoại</span><span class='v'>{worker.get('phone') or '—'}</span></div>"
+        f"<div><span class='k'>Trạng thái</span><span class='v'>"
+        f"{WORKER_STATUS_LABELS.get(worker.get('status'), worker.get('status'))}</span></div>"
+        f"</div>",
+        unsafe_allow_html=True,
+    )
+
+    def _on_confirmed(val: dict) -> None:
+        ws["result"] = val
+        ws["step"] = 3
+        st.rerun()
+
+    def _on_cancelled() -> None:
+        ws["step"] = 0
+        st.rerun()
+
+    _render_face_id_panel(
+        token,
+        worker,
+        is_reregister=False,
+        context="wizard",
+        on_confirmed=_on_confirmed,
+        on_cancelled=_on_cancelled,
+    )
+
+
+def _render_wizard_step3(token: str) -> None:
+    ws = _wizard_state()
+    worker = ws.get("worker") or {}
+    result = ws.get("result") or {}
+
+    ok, det, _ = get_worker_detail(worker.get("id"), token)
+    if ok and det:
+        worker = det
 
     st.markdown(
         """
-        **Quy trình thu thập 3 góc chuẩn bị Phase 2 (ArcFace):**
-        1. **Nhìn thẳng (FRONT)** vào giữa khung hình, đủ sáng.
-        2. **Xoay nhẹ sang trái (LEFT)** khoảng 15–20 độ.
-        3. **Xoay nhẹ sang phải (RIGHT)** khoảng 15–20 độ.
-        """
+<div class='sw-success'>
+  <div class='sw-success-ico'>✓</div>
+  <div class='sw-success-t'>ĐĂNG KÝ CÔNG NHÂN THÀNH CÔNG</div>
+  <div class='sw-success-s'>Hồ sơ và khuôn mặt đã được lưu vào hệ thống.</div>
+</div>
+""",
+        unsafe_allow_html=True,
     )
 
-    state_key = f"face_prep_frames_{wid}"
-    if state_key not in st.session_state:
-        st.session_state[state_key] = {}
-    frames_map: Dict[str, str] = st.session_state[state_key]
+    st.markdown(
+        f"<div class='sw-summary'>"
+        f"<div><span class='k'>Mã công nhân</span><span class='v'>{worker.get('worker_code')}</span></div>"
+        f"<div><span class='k'>Họ và tên</span><span class='v'>{worker.get('full_name')}</span></div>"
+        f"<div><span class='k'>Trạng thái hồ sơ</span><span class='v'>"
+        f"{WORKER_STATUS_LABELS.get(worker.get('status'), worker.get('status'))}</span></div>"
+        f"<div><span class='k'>Đăng ký khuôn mặt</span><span class='v ok'>Đã đăng ký</span></div>"
+        f"<div><span class='k'>Thời gian đăng ký</span><span class='v'>"
+        f"{fmt_datetime(worker.get('face_registered_at') or result.get('completed_at'))}</span></div>"
+        f"</div>",
+        unsafe_allow_html=True,
+    )
 
-    steps = [("FRONT", "Bước 1: Nhìn thẳng (FRONT)"), ("LEFT", "Bước 2: Xoay trái (LEFT)"), ("RIGHT", "Bước 3: Xoay phải (RIGHT)")]
-    collected_count = sum(1 for p, _ in steps if p in frames_map)
-    st.progress(collected_count / 3.0, text=f"Tiến trình thu thập: {collected_count}/3 góc")
-
-    cols = st.columns(3)
-    for idx, (pose_code, pose_title) in enumerate(steps):
-        with cols[idx]:
-            st.markdown(f"**{pose_title}**")
-            cam_file = st.camera_input(f"Chụp góc {pose_code}", key=f"cam_pose_{wid}_{pose_code}")
-            if cam_file is not None:
-                frames_map[pose_code] = "data:image/jpeg;base64," + base64.b64encode(cam_file.getvalue()).decode("utf-8")
-            if pose_code in frames_map:
-                st.success(f"Đã thu thập {pose_code}")
-            else:
-                st.caption("Chưa chụp")
-
-    a1, a2, a3 = st.columns([1.4, 1.2, 1])
-    with a1:
-        submit_prep = st.button(
-            "Kiểm tra chất lượng & Lưu chuẩn bị Phase 2",
-            key=f"btn_prep_submit_{wid}",
-            type="primary",
-            disabled=(collected_count < 3),
-            use_container_width=True,
-        )
-    with a2:
-        cancel_prep = st.button(
-            "Hủy phiên chuẩn bị",
-            key=f"btn_prep_cancel_{wid}",
-            use_container_width=True,
-        )
-    with a3:
-        if st.button("Đóng", key=f"btn_prep_close_{wid}", use_container_width=True):
-            st.session_state.pop("hr_face_prep_worker_id", None)
+    b1, b2 = st.columns(2)
+    with b1:
+        if st.button("HOÀN TẤT", type="primary", use_container_width=True, key="wiz_done"):
+            _wizard_reset()
+            st.session_state["_hr_view_pending"] = "list"
+            st.session_state["_flash_success"] = (
+                f"Đã đăng ký công nhân {worker.get('worker_code')} — {worker.get('full_name')}."
+            )
+            st.rerun()
+    with b2:
+        if st.button("ĐĂNG KÝ CÔNG NHÂN TIẾP THEO", use_container_width=True, key="wiz_next"):
+            _wizard_reset()
+            st.session_state["_hr_view_pending"] = "new"
             st.rerun()
 
-    if submit_prep:
-        payload_frames = [{"pose_type": p, "image_base64": frames_map[p]} for p, _ in steps]
-        with st.spinner("Đang kiểm tra độ nét, độ sáng và lưu hồ sơ chuẩn bị..."):
-            ok, res, msg = prepare_face_registration(wid, payload_frames, is_re_register, token)
-        if res and res.get("pose_results"):
-            for pr in res["pose_results"]:
-                badge = "✅" if pr["accepted"] else "❌"
-                st.write(
-                    f"{badge} **{pr['pose_type']}**: {pr['width']}x{pr['height']}px | "
-                    f"Độ nét={pr['blur_score']} | Độ sáng={pr['brightness']} — {pr['message']}"
-                )
-        if ok:
-            st.warning(msg)
-            st.session_state.pop(state_key, None)
-        else:
-            st.error(msg)
 
-    if cancel_prep:
-        ok_c, _, msg_c = cancel_face_registration(wid, token)
-        st.session_state.pop(state_key, None)
-        if ok_c:
-            st.info(msg_c)
+def _render_wizard_cancelled() -> None:
+    ws = _wizard_state()
+    worker = ws.get("worker") or {}
+    st.warning(
+        f"Đã hủy đăng ký khuôn mặt cho **{worker.get('worker_code')} — {worker.get('full_name')}**. "
+        "Hồ sơ công nhân vẫn được lưu và có thể đăng ký khuôn mặt lại từ danh sách."
+    )
+    b1, b2 = st.columns(2)
+    with b1:
+        if st.button("ĐĂNG KÝ KHUÔN MẶT LẠI", type="primary", use_container_width=True, key="wiz_retry"):
+            ws["step"] = 2
             st.rerun()
-        else:
-            st.error(msg_c)
+    with b2:
+        if st.button("QUAY LẠI DANH SÁCH", use_container_width=True, key="wiz_back"):
+            _wizard_reset()
+            st.session_state["_hr_view_pending"] = "list"
+            st.rerun()
+
+
+def _render_registration_wizard(token: str, hr_scope: Optional[str]) -> None:
+    ws = _wizard_state()
+    step = int(ws.get("step") or 1)
+    _render_step_indicator(step if step in (1, 2, 3) else 1)
+
+    if step == 1:
+        _render_wizard_step1(token, hr_scope)
+    elif step == 2:
+        _render_wizard_step2(token)
+    elif step == 3:
+        _render_wizard_step3(token)
+    else:
+        _render_wizard_cancelled()
 
 
 def _render_worker_detail_panel(token: str, worker_id: int) -> None:
@@ -959,8 +1351,6 @@ def _render_worker_detail_panel(token: str, worker_id: int) -> None:
             st.write(f"**Giới tính:** {det.get('gender') or '—'}")
             st.write(f"**Số điện thoại:** {det.get('phone') or '—'}")
         with c3:
-            st.write(f"**Phòng ban:** {det.get('department') or '—'}")
-            st.write(f"**Khu vực làm việc:** {det.get('work_area') or '—'}")
             st.write(f"**Chức vụ:** {det.get('position') or '—'}")
             st.markdown(f"**Trạng thái hoạt động:** {status_badge_html(det.get('status', 'ACTIVE'))}", unsafe_allow_html=True)
             st.markdown(f"**Trạng thái khuôn mặt:** {face_status_badge_html(det.get('face_registration_status'))}", unsafe_allow_html=True)
@@ -975,7 +1365,7 @@ def _render_worker_detail_panel(token: str, worker_id: int) -> None:
             token, from_date=str(from_d), to_date=str(date.today()), worker_code=det.get("worker_code"), limit=20
         )
         if att_ok and att_res and att_res.get("data"):
-            _render_attendance_table(att_res["data"])
+            _render_attendance_table(att_res["data"], show_department=False)
         else:
             st.info("Chưa có lịch sử chấm công trong 14 ngày qua.")
 
@@ -984,271 +1374,193 @@ def _render_worker_detail_panel(token: str, worker_id: int) -> None:
             st.rerun()
 
 
+def _render_worker_row_actions(token: str, w: dict) -> None:
+    """Menu thao tác trên một dòng công nhân (nhãn nghiệp vụ rõ ràng)."""
+    wid = w["id"]
+    is_registered = (w.get("face_registration_status") == "REGISTERED") or bool(w.get("has_face_embedding"))
+    with st.popover("Thao tác", use_container_width=True):
+        # Truyền wid qua session_state (kênh đồng bộ) — query params chỉ là
+        # best-effort vì st.switch_page chạy trước khi trình duyệt áp dụng params.
+        if st.button("Xem hồ sơ", key=f"hr_det_{wid}", use_container_width=True):
+            st.session_state["wd_target_wid"] = wid
+            st.session_state["wd_target_mode"] = "detail"
+            try:
+                st.query_params["wid"] = str(wid)
+                st.query_params["mode"] = "detail"
+            except Exception:
+                pass
+            st.switch_page("pages/worker_detail.py")
+        if st.button("Chỉnh sửa", key=f"hr_edt_{wid}", use_container_width=True):
+            st.session_state["wd_target_wid"] = wid
+            st.session_state["wd_target_mode"] = "edit"
+            try:
+                st.query_params["wid"] = str(wid)
+                st.query_params["mode"] = "edit"
+            except Exception:
+                pass
+            st.switch_page("pages/worker_detail.py")
+        face_lbl = "Đăng ký lại khuôn mặt" if is_registered else "Đăng ký Face ID"
+        if st.button(face_lbl, key=f"hr_scan_{wid}", use_container_width=True, type="primary"):
+            st.session_state["hr_face_prep_worker_id"] = wid
+            st.session_state.pop(f"_inline_scan_done_{wid}", None)
+            st.rerun()
+        next_st = "INACTIVE" if w.get("status") == "ACTIVE" else "ACTIVE"
+        lbl = "Khóa hồ sơ" if w.get("status") == "ACTIVE" else "Mở hồ sơ"
+        if st.button(lbl, key=f"hr_tgl_{wid}", use_container_width=True):
+            ok_t, _, msg_t = update_worker(wid, {"status": next_st}, token)
+            if ok_t:
+                st.toast(f"Đã {'khóa' if next_st == 'INACTIVE' else 'mở'} hồ sơ {w.get('worker_code')}",
+                         icon="✅")
+                st.rerun()
+            else:
+                st.error(msg_t)
+
+
 def render_workers_management(token: str, current_user: Optional[dict] = None, is_admin: bool = False) -> None:
     """
-    Quản lý hồ sơ nhân sự & chuẩn bị đăng ký khuôn mặt (dành cho HR).
-    Tuân thủ department_scope, hỗ trợ tìm kiếm, lọc, phân trang, xem chi tiết, sửa, khóa và đăng ký khuôn mặt 3 góc.
+    Nghiệp vụ HR: danh sách công nhân + quy trình đăng ký 3 bước (thông tin → Face ID → hoàn tất).
+
+    Giao diện chỉ hiển thị thông tin nghiệp vụ; thông số kỹ thuật (landmark, embedding,
+    model version…) nằm ở trang kỹ thuật của ADMIN.
     """
-    st.subheader("Quản lý Hồ sơ Công nhân & Đăng ký Khuôn mặt")
+    st.subheader("Quản lý Hồ sơ Công nhân")
     if is_admin:
         st.info("Nghiệp vụ quản lý hồ sơ công nhân và đăng ký khuôn mặt thuộc phân hệ HR.")
         return
 
     hr_scope = _effective_hr_scope(current_user)
-    dept_names, area_names = _load_dept_and_area_names(token)
 
-    tab_list, tab_create, tab_face = st.tabs([
-        "Danh sách Công nhân",
-        "Thêm Công nhân mới",
-        "Đăng ký Khuôn mặt (Phase 2 Ready)",
-    ])
+    flash = st.session_state.pop("_flash_success", None)
+    if flash:
+        st.success(flash)
 
-    # ── TAB 1: DANH SÁCH + LỌC + PHÂN TRANG + CHI TIẾT + SỬA ──
-    with tab_list:
-        f1, f2, f3, f4, f5 = st.columns([1.6, 1.2, 1.2, 1.1, 1.3])
-        with f1:
-            kw = st.text_input("Tìm mã hoặc họ tên", placeholder="VD: CN001, Nguyễn...", key="hr_w_search")
-        with f2:
-            if hr_scope:
-                dept_sel = hr_scope
-                st.text_input("Phòng ban (Scope)", value=hr_scope, disabled=True, key="hr_w_dept_locked")
-            else:
-                dept_sel = st.selectbox("Phòng ban", ["ALL"] + dept_names, key="hr_w_dept")
-        with f3:
-            area_sel = st.selectbox("Khu vực", ["ALL"] + area_names, key="hr_w_area")
-        with f4:
-            st_sel = st.selectbox("Trạng thái", ["ALL", "ACTIVE", "INACTIVE", "SUSPENDED"], key="hr_w_status")
-        with f5:
-            face_sel = st.selectbox(
-                "Khuôn mặt",
-                ["ALL", "NOT_REGISTERED", "REGISTERING", "REGISTERED", "REGISTRATION_FAILED"],
-                key="hr_w_face",
-            )
+    options = {"list": "Danh sách công nhân", "new": "Đăng ký công nhân mới"}
 
-        p1, p2, _ = st.columns([1, 1, 3])
-        with p1:
-            page_size = st.selectbox("Số dòng / trang", [10, 15, 25, 50], index=1, key="hr_w_psize")
-        with p2:
-            page_num = st.number_input("Trang", min_value=1, value=1, step=1, key="hr_w_pnum")
+    # Điều hướng "hẹn trước": các nút ở bước 3 (HOÀN TẤT / ĐĂNG KÝ TIẾP THEO) không thể
+    # ghi trực tiếp st.session_state["hr_workers_view"] vì widget segmented_control đã
+    # được khởi tạo trong cùng lượt chạy. Ghi vào cờ _hr_view_pending rồi áp dụng ở đây,
+    # TRƯỚC khi widget được tạo.
+    _pending_view = st.session_state.pop("_hr_view_pending", None)
+    if _pending_view in options:
+        st.session_state["hr_workers_view"] = _pending_view
+    if "hr_workers_view" not in st.session_state:
+        st.session_state["hr_workers_view"] = "list"
+    view = st.segmented_control(
+        "Chế độ xem",
+        options=list(options.keys()),
+        format_func=lambda k: options[k],
+        key="hr_workers_view",
+        label_visibility="collapsed",
+    ) or "list"
 
-        skip = (int(page_num) - 1) * int(page_size)
-        w_ok, w_data, w_msg = get_workers_list(
-            token=token,
-            department=None if dept_sel == "ALL" else dept_sel,
-            work_area=None if area_sel == "ALL" else area_sel,
-            status=None if st_sel == "ALL" else st_sel,
-            face_registration_status=None if face_sel == "ALL" else face_sel,
-            search=kw.strip() if kw.strip() else None,
-            skip=skip,
-            limit=int(page_size),
+    if view == "new":
+        _render_registration_wizard(token, hr_scope)
+        return
+
+    # ── DANH SÁCH CÔNG NHÂN ──
+    f1, f4, f5 = st.columns([2.0, 1.3, 1.5])
+    with f1:
+        kw = st.text_input("Tìm mã hoặc họ tên", placeholder="VD: CN001, Nguyễn...", key="hr_w_search")
+    with f4:
+        st_sel = st.selectbox("Trạng thái", ["ALL", "ACTIVE", "INACTIVE", "SUSPENDED"], key="hr_w_status")
+    with f5:
+        face_sel = st.selectbox(
+            "Khuôn mặt",
+            FACE_STATUS_FILTER_OPTIONS,
+            format_func=lambda x: "Tất cả" if x == "ALL" else FACE_STATUS_LABELS.get(x, x),
+            key="hr_w_face",
         )
-        if not w_ok or not w_data:
-            st.error(f"Lỗi tải danh sách công nhân: {w_msg}")
-        else:
-            workers = w_data.get("data", [])
-            total = w_data.get("total", 0)
-            st.info(f"Tổng kết quả phù hợp: **{total}** công nhân (Trang {page_num}).")
 
-            if st.session_state.get("hr_detail_worker_id"):
-                _render_worker_detail_panel(token, st.session_state["hr_detail_worker_id"])
+    p1, p2, _ = st.columns([1, 1, 3])
+    with p1:
+        page_size = st.selectbox("Số dòng / trang", [10, 15, 25, 50], index=1, key="hr_w_psize")
+    with p2:
+        page_num = st.number_input("Trang", min_value=1, value=1, step=1, key="hr_w_pnum")
 
-            if not workers:
-                st.info("Không có công nhân nào khớp tiêu chí tìm kiếm.")
-            else:
-                col_w = [0.7, 1.1, 1.8, 1.4, 1.3, 1.1, 1.3, 1.9]
-                hd = st.columns(col_w)
-                for col, title in zip(hd, ["Ảnh", "Mã CN", "Họ tên", "Phòng ban", "Khu vực", "Trạng thái", "Khuôn mặt", "Thao tác"]):
-                    col.markdown(f"<span class='sw-table-head'>{title}</span>", unsafe_allow_html=True)
-                st.markdown("<hr style='margin:4px 0 6px;border-color:#1e293b;'>", unsafe_allow_html=True)
+    skip = (int(page_num) - 1) * int(page_size)
+    w_ok, w_data, w_msg = get_workers_list(
+        token=token,
+        department=hr_scope,
+        status=None if st_sel == "ALL" else st_sel,
+        face_registration_status=None if face_sel == "ALL" else face_sel,
+        search=kw.strip() if kw.strip() else None,
+        skip=skip,
+        limit=int(page_size),
+    )
+    if not w_ok or not w_data:
+        st.error(f"Lỗi tải danh sách công nhân: {w_msg}")
+        return
 
-                for w in workers:
-                    wid = w["id"]
-                    row = st.columns(col_w)
-                    with row[0]:
-                        face_img = w.get("face_image")
-                        if face_img and (PROJECT_ROOT / face_img).exists():
-                            st.image(str(PROJECT_ROOT / face_img), width=42)
-                        else:
-                            st.caption("—")
-                    row[1].markdown(f"`{w.get('worker_code')}`")
-                    row[2].markdown(f"**{w.get('full_name')}**")
-                    row[3].markdown(w.get("department") or "—")
-                    row[4].markdown(w.get("work_area") or "—")
-                    row[5].markdown(status_badge_html(w.get("status", "ACTIVE")), unsafe_allow_html=True)
-                    row[6].markdown(face_status_badge_html(w.get("face_registration_status")), unsafe_allow_html=True)
+    workers = w_data.get("data", [])
+    total = w_data.get("total", 0)
+    st.info(f"Tổng kết quả phù hợp: **{total}** công nhân (Trang {page_num}).")
 
-                    with row[7]:
-                        b1, b2, b3 = st.columns(3)
-                        with b1:
-                            if st.button("Xem", key=f"hr_det_{wid}"):
-                                st.session_state["hr_detail_worker_id"] = wid
-                                st.rerun()
-                        with b2:
-                            if st.button("Sửa", key=f"hr_edt_{wid}"):
-                                st.session_state[f"exp_w_{wid}"] = not st.session_state.get(f"exp_w_{wid}", False)
-                                st.rerun()
-                        with b3:
-                            next_st = "INACTIVE" if w.get("status") == "ACTIVE" else "ACTIVE"
-                            lbl = "Khóa" if w.get("status") == "ACTIVE" else "Mở"
-                            if st.button(lbl, key=f"hr_tgl_{wid}"):
-                                ok_t, _, msg_t = update_worker(wid, {"status": next_st}, token)
-                                if ok_t:
-                                    st.rerun()
-                                else:
-                                    st.error(msg_t)
+    # Panel đăng ký / đăng ký lại khuôn mặt cho công nhân đã có hồ sơ
+    if st.session_state.get("hr_face_prep_worker_id"):
+        _prep_wid = st.session_state["hr_face_prep_worker_id"]
+        _ok_p, _det_p, _ = get_worker_detail(_prep_wid, token)
+        if _ok_p and _det_p:
+            _is_re = (_det_p.get("face_registration_status") == "REGISTERED") or bool(_det_p.get("has_face_embedding"))
+            with st.container(border=True):
+                hdr1, hdr2 = st.columns([4, 1])
+                with hdr1:
+                    st.markdown(
+                        f"#### {'Đăng ký lại khuôn mặt' if _is_re else 'Đăng ký Face ID'} — "
+                        f"`{_det_p.get('worker_code')}` {_det_p.get('full_name')}"
+                    )
+                with hdr2:
+                    if st.button("Đóng", key=f"close_prep_{_prep_wid}", use_container_width=True):
+                        st.session_state.pop("hr_face_prep_worker_id", None)
+                        st.rerun()
 
-                    if st.session_state.get(f"exp_w_{wid}"):
-                        with st.expander(f"Chỉnh sửa hồ sơ: {w.get('worker_code')} — {w.get('full_name')}", expanded=True):
-                            with st.form(f"edit_worker_form_{wid}"):
-                                e1, e2 = st.columns(2)
-                                with e1:
-                                    e_name = st.text_input("Họ và tên *", value=w.get("full_name") or "")
-                                    e_phone = st.text_input("Số điện thoại", value=w.get("phone") or "")
-                                    e_pos = st.text_input("Chức vụ", value=w.get("position") or "")
-                                with e2:
-                                    if hr_scope:
-                                        e_dept = hr_scope
-                                        st.text_input("Phòng ban", value=hr_scope, disabled=True)
-                                    else:
-                                        dept_opts = [""] + dept_names
-                                        cur_d = w.get("department") or ""
-                                        if cur_d and cur_d not in dept_opts:
-                                            dept_opts.append(cur_d)
-                                        e_dept = st.selectbox("Phòng ban", dept_opts, index=dept_opts.index(cur_d))
+                if st.session_state.get(f"_inline_scan_done_{_prep_wid}"):
+                    st.success("Đã cập nhật khuôn mặt cho công nhân.")
+                    st.session_state.pop(f"_inline_scan_done_{_prep_wid}", None)
 
-                                    area_opts = [""] + area_names
-                                    cur_a = w.get("work_area") or ""
-                                    if cur_a and cur_a not in area_opts:
-                                        area_opts.append(cur_a)
-                                    e_area = st.selectbox("Khu vực làm việc", area_opts, index=area_opts.index(cur_a))
+                def _on_inline_confirmed(_val: dict, _wid: int = _prep_wid) -> None:
+                    st.session_state[f"_inline_scan_done_{_wid}"] = True
+                    st.session_state.pop("hr_face_prep_worker_id", None)
+                    st.rerun()
 
-                                    st_opts = ["ACTIVE", "INACTIVE", "SUSPENDED"]
-                                    cur_s = w.get("status", "ACTIVE")
-                                    e_st = st.selectbox(
-                                        "Trạng thái hoạt động",
-                                        st_opts,
-                                        index=st_opts.index(cur_s) if cur_s in st_opts else 0,
-                                        format_func=lambda x: WORKER_STATUS_LABELS.get(x, x),
-                                    )
-
-                                if st.form_submit_button("Lưu thay đổi", type="primary"):
-                                    if not e_name.strip():
-                                        st.error("Họ và tên không được để trống.")
-                                    elif e_phone and not validate_phone(e_phone):
-                                        st.error("Số điện thoại không hợp lệ.")
-                                    else:
-                                        upd = {
-                                            "full_name": e_name.strip(),
-                                            "phone": e_phone.strip() if e_phone else "",
-                                            "department": e_dept or "",
-                                            "work_area": e_area or "",
-                                            "position": e_pos.strip() if e_pos else "",
-                                            "status": e_st,
-                                        }
-                                        ok_u, _, msg_u = update_worker(wid, upd, token)
-                                        if ok_u:
-                                            st.success("Đã cập nhật hồ sơ công nhân.")
-                                            st.session_state.pop(f"exp_w_{wid}", None)
-                                            st.rerun()
-                                        else:
-                                            st.error(msg_u)
-
-                    st.markdown("<hr style='margin:2px 0;border-color:#0f172a;'>", unsafe_allow_html=True)
-
-    # ── TAB 2: THÊM CÔNG NHÂN MỚI ──
-    with tab_create:
-        c_cam, c_form = st.columns([1, 1.3], gap="large")
-        with c_cam:
-            st.markdown("#### Ảnh đại diện hồ sơ (tùy chọn)")
-            st.caption("Để đăng ký khuôn mặt đa góc chuẩn bị cho ArcFace, hãy hoàn tất tạo hồ sơ rồi thực hiện ở tab Đăng ký Khuôn mặt.")
-            cam_photo = st.camera_input("Chụp ảnh hồ sơ", key="worker_reg_cam")
-            if cam_photo is not None:
-                st.session_state["_worker_reg_photo"] = base64.b64encode(cam_photo.getvalue()).decode("utf-8")
-                st.success("Đã ghi nhận ảnh hồ sơ.")
-
-        with c_form:
-            st.markdown("#### Thông tin hồ sơ công nhân mới")
-            with st.form("reg_worker_form"):
-                f_c1, f_c2 = st.columns(2)
-                with f_c1:
-                    w_code = st.text_input("Mã công nhân *", placeholder="VD: CN002")
-                    w_name = st.text_input("Họ và tên *", placeholder="Nguyễn Văn B")
-                    w_dob = st.date_input("Ngày sinh", value=None, min_value=date(1950, 1, 1), max_value=date.today(), format="DD/MM/YYYY")
-                    w_gender = st.selectbox("Giới tính", ["", "Nam", "Nữ", "Khác"])
-                with f_c2:
-                    w_phone = st.text_input("Số điện thoại", placeholder="0901234567")
-                    if hr_scope:
-                        w_dept = hr_scope
-                        st.text_input("Phòng ban *", value=hr_scope, disabled=True)
-                    else:
-                        w_dept = st.selectbox("Phòng ban", [""] + dept_names)
-                    w_area = st.selectbox("Khu vực làm việc", [""] + area_names)
-                    w_pos = st.text_input("Chức vụ", placeholder="Công nhân, Tổ trưởng...")
-
-                w_hire = st.date_input("Ngày vào làm", value=date.today(), format="DD/MM/YYYY")
-                w_st = st.selectbox(
-                    "Trạng thái",
-                    ["ACTIVE", "INACTIVE", "SUSPENDED"],
-                    format_func=lambda x: WORKER_STATUS_LABELS.get(x, x),
+                _render_face_id_panel(
+                    token,
+                    _det_p,
+                    is_reregister=_is_re,
+                    context="inline",
+                    on_confirmed=_on_inline_confirmed,
                 )
+        else:
+            st.error("Không tải được hồ sơ để đăng ký khuôn mặt.")
 
-                if st.form_submit_button("Tạo hồ sơ công nhân", type="primary", use_container_width=True):
-                    errors: List[str] = []
-                    code_up = w_code.strip().upper()
-                    if not code_up or not w_name.strip():
-                        errors.append("Mã công nhân và Họ tên là bắt buộc.")
-                    if w_phone and not validate_phone(w_phone):
-                        errors.append("Số điện thoại không đúng định dạng Việt Nam.")
-                    if not errors:
-                        chk_ok, exists = check_worker_code_exists(code_up, token)
-                        if chk_ok and exists:
-                            errors.append(f"Mã công nhân '{code_up}' đã tồn tại trong hệ thống.")
+    # Bỏ render hr_detail_worker_id ở đây — đã chuyển sang inline per-row bên dưới
 
-                    if errors:
-                        for err in errors:
-                            st.error(err)
-                    else:
-                        b64_pic = st.session_state.get("_worker_reg_photo")
-                        payload = {
-                            "worker_code": code_up,
-                            "full_name": w_name.strip(),
-                            "date_of_birth": str(w_dob) if w_dob else None,
-                            "gender": w_gender or None,
-                            "phone": w_phone.strip() if w_phone else None,
-                            "department": w_dept or None,
-                            "work_area": w_area or None,
-                            "position": w_pos.strip() if w_pos else None,
-                            "hire_date": str(w_hire) if w_hire else None,
-                            "status": w_st,
-                            "face_image_base64": f"data:image/jpeg;base64,{b64_pic}" if b64_pic else None,
-                        }
-                        ok_reg, _, msg_reg = register_worker(payload, token)
-                        if ok_reg:
-                            st.success(f"Đã tạo hồ sơ công nhân '{code_up}' thành công.")
-                            st.session_state.pop("_worker_reg_photo", None)
-                            st.rerun()
-                        else:
-                            st.error(msg_reg)
+    if not workers:
+        st.info("Không có công nhân nào khớp tiêu chí tìm kiếm.")
+        return
 
-    # ── TAB 3: CHUẨN BỊ ĐĂNG KÝ KHUÔN MẶT (3 GÓC) ──
-    with tab_face:
-        all_ok, all_data, all_msg = get_workers_list(token, department=hr_scope, limit=300)
-        if not all_ok or not all_data:
-            st.error(f"Không thể tải danh sách công nhân: {all_msg}")
-            return
-        wlist = all_data.get("data", [])
-        if not wlist:
-            st.info("Chưa có công nhân nào trong phạm vi quản lý. Hãy thêm công nhân ở tab bên cạnh.")
-            return
+    col_w = [0.6, 1.1, 2.2, 1.3, 1.6, 1.1]
+    hd = st.columns(col_w)
+    for col, title in zip(hd, ["Ảnh", "Mã CN", "Họ tên", "Trạng thái", "Khuôn mặt", "Thao tác"]):
+        col.markdown(f"<span class='sw-table-head'>{title}</span>", unsafe_allow_html=True)
+    st.markdown("<hr style='margin:4px 0 6px;border-color:#1e293b;'>", unsafe_allow_html=True)
 
-        labels = {
-            w["id"]: f"{w['worker_code']} — {w['full_name']} ({FACE_STATUS_LABELS.get(w.get('face_registration_status', 'NOT_REGISTERED'), 'Chưa ĐK')})"
-            for w in wlist
-        }
-        selected_id = st.selectbox("Chọn công nhân cần thu thập khuôn mặt", list(labels.keys()), format_func=lambda i: labels[i], key="hr_face_select_worker")
-        selected_worker = next((w for w in wlist if w["id"] == selected_id), None)
-        if selected_worker:
-            _render_face_registration_prep_panel(token, selected_worker)
+    for w in workers:
+        wid = w["id"]
+        row = st.columns(col_w)
+        with row[0]:
+            face_img = w.get("face_image")
+            if face_img and (PROJECT_ROOT / face_img).exists():
+                st.image(str(PROJECT_ROOT / face_img), width=40)
+            else:
+                st.caption("—")
+        row[1].markdown(f"`{w.get('worker_code')}`")
+        row[2].markdown(f"**{w.get('full_name')}**")
+        row[3].markdown(status_badge_html(w.get("status", "ACTIVE")), unsafe_allow_html=True)
+        row[4].markdown(face_status_badge_html(w.get("face_registration_status")), unsafe_allow_html=True)
+        with row[5]:
+            _render_worker_row_actions(token, w)
+
+        st.markdown("<hr style='margin:2px 0;border-color:#0f172a;'>", unsafe_allow_html=True)
 
 
 # ══════════════════════════════════════════════
@@ -1330,7 +1642,10 @@ def render_gate_pass_management(token: str, current_user: dict) -> None:
         rid = r["id"]
         row = st.columns(col_w)
         row[0].markdown(f"`{r.get('worker_code')}`")
-        row[1].markdown(f"**{r.get('worker_name')}**  \n<small>{r.get('department') or ''}</small>", unsafe_allow_html=True)
+        if is_admin:
+            row[1].markdown(f"**{r.get('worker_name')}**  \n<small>{r.get('department') or ''}</small>", unsafe_allow_html=True)
+        else:
+            row[1].markdown(f"**{r.get('worker_name')}**")
         row[2].markdown(gate_pass_badge_html(r.get("status")), unsafe_allow_html=True)
         row[3].markdown(r.get("approver_name") or "—")
 
@@ -1385,24 +1700,37 @@ def render_gate_pass_management(token: str, current_user: dict) -> None:
 def render_attendance_history_view(token: str, current_user: Optional[dict] = None) -> None:
     st.subheader("Lịch sử Chấm công")
 
+    is_hr = bool(current_user and current_user.get("role") == "HR")
     hr_scope = _effective_hr_scope(current_user)
-    dept_names, area_names = _load_dept_and_area_names(token)
 
-    f1, f2, f3, f4, f5 = st.columns([1.1, 1.1, 1.2, 1.3, 1.3])
-    with f1:
-        from_d = st.date_input("Từ ngày", value=date.today() - timedelta(days=6), format="DD/MM/YYYY", key="h_from")
-    with f2:
-        to_d = st.date_input("Đến ngày", value=date.today(), format="DD/MM/YYYY", key="h_to")
-    with f3:
-        f_code = st.text_input("Mã / Tên CN", placeholder="VD: CN001...", key="h_code")
-    with f4:
-        if hr_scope:
-            f_dept = hr_scope
-            st.text_input("Phòng ban (Scope)", value=hr_scope, disabled=True, key="h_dept_locked")
-        else:
-            f_dept = st.selectbox("Phòng ban", ["ALL"] + dept_names, key="h_dept")
-    with f5:
-        f_st = st.selectbox("Trạng thái", ["ALL", "PRESENT", "LATE", "CHECK_IN_FAILED"], key="h_st")
+    if is_hr:
+        f_dept = hr_scope or "ALL"
+        f1, f2, f3, f5 = st.columns([1.2, 1.2, 1.5, 1.3])
+        with f1:
+            from_d = st.date_input("Từ ngày", value=date.today() - timedelta(days=6), format="DD/MM/YYYY", key="h_from")
+        with f2:
+            to_d = st.date_input("Đến ngày", value=date.today(), format="DD/MM/YYYY", key="h_to")
+        with f3:
+            f_code = st.text_input("Mã / Tên CN", placeholder="VD: CN001...", key="h_code")
+        with f5:
+            f_st = st.selectbox("Trạng thái", ["ALL", "PRESENT", "LATE", "CHECK_IN_FAILED"], key="h_st")
+    else:
+        dept_names, _ = _load_dept_and_area_names(token)
+        f1, f2, f3, f4, f5 = st.columns([1.1, 1.1, 1.2, 1.3, 1.3])
+        with f1:
+            from_d = st.date_input("Từ ngày", value=date.today() - timedelta(days=6), format="DD/MM/YYYY", key="h_from")
+        with f2:
+            to_d = st.date_input("Đến ngày", value=date.today(), format="DD/MM/YYYY", key="h_to")
+        with f3:
+            f_code = st.text_input("Mã / Tên CN", placeholder="VD: CN001...", key="h_code")
+        with f4:
+            if hr_scope:
+                f_dept = hr_scope
+                st.text_input("Phòng ban (Scope)", value=hr_scope, disabled=True, key="h_dept_locked")
+            else:
+                f_dept = st.selectbox("Phòng ban", ["ALL"] + dept_names, key="h_dept")
+        with f5:
+            f_st = st.selectbox("Trạng thái", ["ALL", "PRESENT", "LATE", "CHECK_IN_FAILED"], key="h_st")
 
     p1, p2, _ = st.columns([1, 1, 3])
     with p1:
@@ -1430,20 +1758,29 @@ def render_attendance_history_view(token: str, current_user: Optional[dict] = No
     st.info(f"Tìm thấy **{total}** bản ghi ({from_d.strftime('%d/%m/%Y')} – {to_d.strftime('%d/%m/%Y')}), trang {page_num}.")
 
     if records:
-        _render_attendance_table(records)
+        _render_attendance_table(records, show_department=not is_hr)
         st.divider()
         buf = io.StringIO()
         writer = csv.writer(buf)
-        writer.writerow(["Mã CN", "Họ tên", "Bộ phận", "Ngày làm", "Vào ca", "Ra ca", "Thời lượng (phút)", "Trạng thái", "PPE cuối"])
+        if is_hr:
+            writer.writerow(["Mã CN", "Họ tên", "Ngày làm", "Vào ca", "Ra ca", "Thời lượng (phút)", "Trạng thái", "PPE cuối"])
+        else:
+            writer.writerow(["Mã CN", "Họ tên", "Bộ phận", "Ngày làm", "Vào ca", "Ra ca", "Thời lượng (phút)", "Trạng thái", "PPE cuối"])
         for r in records:
             checks = r.get("checks", [])
             ppe = checks[-1].get("result", "—") if checks else "—"
-            writer.writerow([
-                r.get("worker_code"), r.get("worker_name"), r.get("department") or "—",
+            base_row = [
+                r.get("worker_code"),
+                r.get("worker_name"),
+            ]
+            if not is_hr:
+                base_row.append(r.get("department") or "—")
+            base_row.extend([
                 r.get("work_date"), fmt_datetime(r.get("check_in")), fmt_datetime(r.get("check_out")),
                 r.get("work_duration_minutes") if r.get("work_duration_minutes") is not None else "—",
                 r.get("status"), ppe,
             ])
+            writer.writerow(base_row)
         st.download_button(
             label="Xuất CSV trang hiện tại",
             data=buf.getvalue().encode("utf-8-sig"),

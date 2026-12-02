@@ -49,6 +49,8 @@ storage/workers/*
 !storage/workers/.gitkeep
 storage/attendance/*
 !storage/attendance/.gitkeep
+storage/face_scans/*
+!storage/face_scans/.gitkeep
 
 # Model weights / checkpoints (keep folders via .gitkeep)
 models/yolo/*

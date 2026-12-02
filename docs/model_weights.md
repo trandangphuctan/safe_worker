@@ -27,3 +27,38 @@ Code hiện tại ánh xạ được cả 5 nhãn, không cần sửa logic AI. 
 Bản 14 class trước được giữ tại `models/yolo/best_14class_backup.pt`; nguồn cũ nằm trong `model_source_14class_backup.json`. Metadata bản đang dùng nằm trong `model_source.json`. Tất cả các file này bị bỏ qua bởi .gitignore; máy khác phải tải trọng số riêng.
 
 Khởi động lại backend để nạp model mới. Lỗi thiếu import Optional có sẵn trong `backend/app/routers/attendance.py` chưa được sửa trong tác vụ tải trọng số này.
+
+---
+
+# Trọng số ArcFace (nhận diện khuôn mặt)
+
+- File: `models/arcface/w600k_r50.onnx` (174.383.860 byte).
+- Nguồn: gói **InsightFace buffalo_l**, nhánh `recognition/model.onnx` (ArcFace R50, WebFace600K).
+  Tải từ mirror công khai `https://huggingface.co/immich-app/buffalo_l` (resolve `recognition/model.onnx`).
+- SHA-256: `4c06341c33c2ca1f86781dab0e829f88ad5b64be9fba56e56bc9ebdefc619e43`.
+- Input: `input.1` shape `[N, 3, 112, 112]`, float32, RGB, chuẩn hoá `(x - 127.5) / 127.5`.
+- Output: `683` shape `[N, 512]` — embedding 512 chiều, **chưa** chuẩn hoá L2 (code tự chuẩn hoá).
+- Runtime: `onnxruntime` (CPUExecutionProvider). Không cần cài gói `insightface`
+  (gói này cần build Cython và không cần thiết vì phần detect/align do MediaPipe + OpenCV đảm nhiệm).
+- Giấy phép: theo InsightFace (chỉ dùng cho nghiên cứu/đánh giá; liên hệ tác giả cho mục đích thương mại).
+- File bị `.gitignore` bỏ qua (`models/arcface/*`); máy khác phải tự tải.
+  Nếu thiếu file, hệ thống chuyển phiên quét sang `WAITING_FOR_MODEL` và **không** tạo embedding.
+
+Kiểm chứng nhanh sau khi đặt weights:
+
+```
+.\venv\Scripts\python.exe -c "from backend.app.ai.arcface.recognizer import arcface_recognizer as r; print(r.info())"
+```
+
+---
+
+# MediaPipe Face Landmarker (đóng gói trong frontend)
+
+- Thư mục: `frontend/components/face_scan_3d/vendor/`
+  - `vision_bundle.mjs` — `@mediapipe/tasks-vision@0.10.21`
+  - `wasm/vision_wasm_internal.{js,wasm}`, `wasm/vision_wasm_nosimd_internal.{js,wasm}`
+  - `face_landmarker.task` — model Face Landmarker float16 (3.758.596 byte), 478 landmark
+- Nguồn: `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21/` và
+  `https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task`
+- Chạy hoàn toàn cục bộ (không gọi CDN khi vận hành) để dùng được offline.
+- Giấy phép: Apache-2.0 (MediaPipe).

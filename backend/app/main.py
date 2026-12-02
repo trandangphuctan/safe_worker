@@ -14,6 +14,8 @@ from backend.app.routers.work_areas import router as work_areas_router
 from backend.app.routers.settings import router as settings_router
 from backend.app.routers.audit_logs import router as audit_logs_router
 from backend.app.routers.ppe import router as ppe_router
+from backend.app.routers.face_scan import meta_router as face_scan_meta_router
+from backend.app.routers.face_scan import router as face_scan_router
 from backend.app.services.auth_service import auth_service
 from backend.app.repositories.admin_repository import admin_repository
 
@@ -72,6 +74,8 @@ app.include_router(auth_router, prefix=settings.API_PREFIX)
 app.include_router(accounts_router, prefix=settings.API_PREFIX)
 app.include_router(attendance_router, prefix=settings.API_PREFIX)
 app.include_router(workers_router, prefix=settings.API_PREFIX)
+app.include_router(face_scan_router, prefix=settings.API_PREFIX)
+app.include_router(face_scan_meta_router, prefix=settings.API_PREFIX)
 app.include_router(gate_pass_router, prefix=settings.API_PREFIX)
 app.include_router(departments_router, prefix=settings.API_PREFIX)
 app.include_router(work_areas_router, prefix=settings.API_PREFIX)

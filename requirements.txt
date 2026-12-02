@@ -9,4 +9,8 @@ streamlit>=1.32.0
 requests>=2.31.0
 opencv-python>=4.9.0
 ultralytics>=8.3.0
+pillow>=10.0.0
 
+# ArcFace face embedding (chạy ONNX, không cần build Cython)
+onnxruntime>=1.17.0
+numpy>=1.26.0

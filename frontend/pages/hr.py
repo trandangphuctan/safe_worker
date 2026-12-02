@@ -77,8 +77,6 @@ logo_html  = (
     if avatar_b64 else "🏢"
 )
 
-scope_text = user.get("department_scope") or "Toàn bộ"
-
 st.markdown(f"""
 <div class="portal-header-hr">
     <div style="display:flex;justify-content:space-between;align-items:center;">
@@ -89,7 +87,6 @@ st.markdown(f"""
                 <p>Xin chào, <strong>{user.get('full_name')}</strong>
                    (@{user.get('username')}) &nbsp;•&nbsp;
                    Vai trò: <strong>HR</strong> &nbsp;•&nbsp;
-                   Phạm vi: <strong>{scope_text}</strong> &nbsp;•&nbsp;
                    {now_str}</p>
             </div>
         </div>
@@ -106,7 +103,7 @@ with st.sidebar:
             pass
     st.markdown("### Safe Worker HR")
     st.markdown(f"**{user.get('full_name')}** (`@{user.get('username')}`)")
-    st.caption(f"Vai trò: HR | Phạm vi: {scope_text}")
+    st.caption("Vai trò: HR")
     st.divider()
     if st.button("Đăng xuất", use_container_width=True, type="secondary"):
         do_logout()
@@ -116,7 +113,7 @@ with st.sidebar:
 # Tabs HR (6 tabs)
 tabs = st.tabs([
     "Bàn làm việc",
-    "Hồ sơ Nhân viên & Khuôn mặt",
+    "Hồ sơ Nhân viên",
     "Yêu cầu Ra ngoài",
     "Lịch sử Chấm công",
     "Lịch làm & Nghỉ trưa",

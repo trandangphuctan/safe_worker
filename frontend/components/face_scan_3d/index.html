@@ -1,0 +1,679 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8" />
+<title>Face ID</title>
+<style>
+  :root{
+    --bg:#070b12; --card:#0d1420; --card2:#111a29; --line:rgba(148,163,184,.16);
+    --txt:#f8fafc; --muted:#94a3b8; --dim:#64748b;
+    --cyan:#22d3ee; --cyan-soft:#a5f3fc; --green:#34d399; --amber:#fbbf24; --red:#f87171;
+  }
+  *{box-sizing:border-box;margin:0;padding:0;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    -webkit-font-smoothing:antialiased;}
+  body{background:transparent;color:var(--txt);}
+  .app{max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:14px;}
+
+  /* ── Header ── */
+  .hd{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:2px 2px 0;}
+  .hd-l{display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:700;
+    letter-spacing:.08em;text-transform:uppercase;color:var(--cyan);}
+  .hd-l .ring{width:9px;height:9px;border-radius:50%;border:2px solid var(--cyan);
+    box-shadow:0 0 10px rgba(34,211,238,.8);}
+  .hd-r{font-size:12.5px;color:var(--muted);text-align:right;line-height:1.35;}
+  .hd-r b{color:#e2e8f0;font-weight:600;}
+
+  /* ── Camera ── */
+  .stage{position:relative;}
+  .cam{position:relative;width:100%;aspect-ratio:4/3;background:#05080e;
+    border-radius:26px;overflow:hidden;
+    box-shadow:0 0 0 1px rgba(148,163,184,.12), 0 24px 60px -24px rgba(0,0,0,.9);}
+  video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1);}
+  canvas#ov{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;}
+  .vignette{position:absolute;inset:0;pointer-events:none;
+    background:radial-gradient(120% 90% at 50% 45%, rgba(0,0,0,0) 45%, rgba(3,7,12,.55) 100%);}
+  .veil{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;
+    justify-content:center;gap:10px;text-align:center;padding:24px;
+    background:radial-gradient(80% 80% at 50% 40%, #0b1220 0%, #05080e 100%);z-index:5;}
+  .veil .ico{width:54px;height:54px;border-radius:16px;border:1px solid rgba(34,211,238,.35);
+    display:flex;align-items:center;justify-content:center;font-size:24px;
+    background:rgba(34,211,238,.06);box-shadow:0 0 24px rgba(34,211,238,.12);}
+  .veil .t{font-size:15px;font-weight:600;color:#e2e8f0;}
+  .veil .s{font-size:12.5px;color:var(--dim);max-width:380px;line-height:1.6;}
+
+  .cam-badge{position:absolute;top:14px;left:14px;z-index:4;display:none;align-items:center;gap:7px;
+    padding:5px 11px;border-radius:999px;font-size:11px;font-weight:700;letter-spacing:.06em;
+    background:rgba(5,10,18,.72);border:1px solid rgba(34,211,238,.35);color:var(--cyan-soft);
+    backdrop-filter:blur(8px);}
+  .cam-badge .p{width:6px;height:6px;border-radius:50%;background:var(--cyan);
+    animation:pulse 1.6s infinite;}
+  @keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.25;transform:scale(.7)}}
+
+  /* ── Guidance ── */
+  .guide{text-align:center;padding:2px 8px 0;}
+  .guide .step{font-size:11px;letter-spacing:.16em;color:var(--dim);font-weight:700;}
+  .guide .main{font-size:22px;font-weight:700;letter-spacing:.02em;margin-top:6px;
+    color:#f1f5f9;line-height:1.25;transition:color .2s;}
+  .guide .main.ok{color:var(--cyan-soft);}
+  .guide .main.warn{color:var(--amber);}
+  .guide .sub{font-size:13px;color:var(--muted);margin-top:6px;min-height:19px;}
+
+  /* ── Status chips ── */
+  .chips{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;}
+  @media (max-width:640px){ .chips{grid-template-columns:repeat(2,1fr);} }
+  .chip{background:var(--card);border:1px solid var(--line);border-radius:12px;
+    padding:9px 10px;display:flex;flex-direction:column;gap:3px;min-width:0;}
+  .chip .k{font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);font-weight:700;}
+  .chip .v{font-size:12.5px;font-weight:600;color:#cbd5e1;white-space:nowrap;
+    overflow:hidden;text-overflow:ellipsis;}
+  .chip .v.ok{color:var(--green);} .chip .v.on{color:var(--cyan);}
+  .chip .v.warn{color:var(--amber);} .chip .v.err{color:var(--red);}
+
+  /* ── Progress ── */
+  .prog{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;}
+  .prog i{height:4px;border-radius:999px;background:rgba(148,163,184,.16);transition:.3s;}
+  .prog i.done{background:linear-gradient(90deg,#0891b2,#22d3ee);box-shadow:0 0 10px rgba(34,211,238,.45);}
+  .prog i.cur{background:rgba(34,211,238,.55);}
+
+  /* ── Buttons ── */
+  .actions{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;}
+  @media (max-width:700px){ .actions{grid-template-columns:repeat(2,1fr);} .actions .primary{grid-column:1/-1;} }
+  .btn{border:none;border-radius:13px;padding:13px 8px;font-size:12px;font-weight:700;
+    letter-spacing:.03em;cursor:pointer;transition:.16s;color:#e2e8f0;
+    background:var(--card2);border:1px solid var(--line);white-space:nowrap;}
+  .btn:hover:not(:disabled){background:#16223a;}
+  .btn:active:not(:disabled){transform:scale(.985);}
+  .btn:disabled{opacity:.35;cursor:not-allowed;}
+  .btn.primary{background:linear-gradient(135deg,#0891b2,#0e7490);border-color:transparent;
+    color:#fff;box-shadow:0 8px 24px -12px rgba(34,211,238,.8);}
+  .btn.primary:hover:not(:disabled){background:linear-gradient(135deg,#0e7490,#155e75);}
+  .btn.save{background:linear-gradient(135deg,#059669,#047857);border-color:transparent;color:#fff;}
+  .btn.save:hover:not(:disabled){background:linear-gradient(135deg,#047857,#065f46);}
+  .btn.danger{color:#fca5a5;}
+  .btn.danger:hover:not(:disabled){background:rgba(239,68,68,.12);border-color:rgba(239,68,68,.35);}
+
+  /* ── Message ── */
+  .msg{display:none;font-size:12.5px;line-height:1.6;padding:11px 14px;border-radius:12px;
+    border:1px solid var(--line);background:var(--card);color:#cbd5e1;}
+  .msg.show{display:block;}
+  .msg.err{color:#fecaca;border-color:rgba(239,68,68,.35);background:rgba(239,68,68,.08);}
+  .msg.ok{color:#bbf7d0;border-color:rgba(16,185,129,.35);background:rgba(16,185,129,.08);}
+  .msg.warn{color:#fde68a;border-color:rgba(245,158,11,.35);background:rgba(245,158,11,.08);}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="hd">
+    <div class="hd-l"><span class="ring"></span> Face ID</div>
+    <div class="hd-r" id="who">Chưa chọn công nhân</div>
+  </div>
+
+  <div class="stage">
+    <div class="cam">
+      <video id="vid" autoplay playsinline muted></video>
+      <canvas id="ov"></canvas>
+      <div class="vignette"></div>
+      <div class="cam-badge" id="badge"><span class="p"></span> CAMERA ĐANG HOẠT ĐỘNG</div>
+      <div class="veil" id="veil">
+        <div class="ico">◎</div>
+        <div class="t">Camera chưa bật</div>
+        <div class="s">Bấm “BẮT ĐẦU QUÉT” để bật camera và bắt đầu đăng ký khuôn mặt.</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="guide">
+    <div class="step" id="guideStep">SẴN SÀNG</div>
+    <div class="main" id="guideMain">ĐĂNG KÝ KHUÔN MẶT</div>
+    <div class="sub" id="guideSub">Công nhân ngồi trước camera, bỏ mũ và kính nếu có.</div>
+  </div>
+
+  <div class="chips">
+    <div class="chip"><span class="k">Camera</span><span class="v" id="stCam">Chưa kết nối</span></div>
+    <div class="chip"><span class="k">Khuôn mặt</span><span class="v" id="stFace">Chưa phát hiện</span></div>
+    <div class="chip"><span class="k">Tiến trình</span><span class="v" id="stProg">Chưa bắt đầu</span></div>
+    <div class="chip"><span class="k">Chất lượng</span><span class="v" id="stQual">—</span></div>
+    <div class="chip"><span class="k">Đăng ký</span><span class="v" id="stReg">—</span></div>
+  </div>
+
+  <div class="prog" id="prog"><i></i><i></i><i></i><i></i></div>
+
+  <div class="actions">
+    <button class="btn primary" id="btnStart">BẮT ĐẦU QUÉT</button>
+    <button class="btn" id="btnPause" disabled>TẠM DỪNG</button>
+    <button class="btn" id="btnRetry" disabled>QUÉT LẠI</button>
+    <button class="btn save" id="btnSave" disabled>XÁC NHẬN VÀ LƯU</button>
+    <button class="btn danger" id="btnCancel" disabled>HỦY ĐĂNG KÝ</button>
+  </div>
+
+  <div class="msg" id="msg"></div>
+</div>
+
+<script type="module">
+import { FaceLandmarker, FilesetResolver } from "./vendor/vision_bundle.mjs";
+import { CONN, drawFaceId, eulerFromMatrix, geomYaw, keypoints5 } from "./mesh_overlay.mjs";
+
+/* ───────────────────────── Streamlit bridge ───────────────────────── */
+const send = (type, payload = {}) =>
+  window.parent.postMessage(Object.assign({ isStreamlitMessage: true, type }, payload), "*");
+
+const setHeight = () => send("streamlit:setFrameHeight", { height: document.body.scrollHeight + 10 });
+
+let ARGS = { token: "", api_base: "http://127.0.0.1:8000/api", worker_id: null,
+             worker_code: "", worker_name: "", is_reregister: false };
+
+window.addEventListener("message", (e) => {
+  if (!e.data || e.data.type !== "streamlit:render") return;
+  const a = e.data.args || {};
+  const changed = String(a.worker_id) !== String(ARGS.worker_id);
+  ARGS = Object.assign({}, ARGS, a);
+  if (changed) resetAll();
+  paintIdentity();
+  setHeight();
+});
+
+/* ───────────────────────── DOM ───────────────────────── */
+const $ = (id) => document.getElementById(id);
+const vid = $("vid"), ov = $("ov"), veil = $("veil"), badge = $("badge");
+const guideStep = $("guideStep"), guideMain = $("guideMain"), guideSub = $("guideSub");
+const stCam = $("stCam"), stFace = $("stFace"), stProg = $("stProg"), stQual = $("stQual"), stReg = $("stReg");
+const progEls = Array.from(document.querySelectorAll("#prog i"));
+const btnStart = $("btnStart"), btnPause = $("btnPause"), btnRetry = $("btnRetry"),
+      btnSave = $("btnSave"), btnCancel = $("btnCancel");
+const msgBox = $("msg");
+
+const STAGES = ["FRONT", "LEFT", "RIGHT", "FINAL"];
+const GUIDE = {
+  FRONT: ["BƯỚC 1 / 4", "NHÌN THẲNG VÀO CAMERA", "Giữ khuôn mặt ở giữa khung, mắt nhìn vào camera."],
+  LEFT:  ["BƯỚC 2 / 4", "XOAY NHẸ KHUÔN MẶT SANG TRÁI", "Xoay chậm rãi, giữ nguyên khoảng cách."],
+  RIGHT: ["BƯỚC 3 / 4", "XOAY NHẸ KHUÔN MẶT SANG PHẢI", "Xoay chậm rãi, giữ nguyên khoảng cách."],
+  FINAL: ["BƯỚC 4 / 4", "TRỞ LẠI NHÌN THẲNG", "Đưa khuôn mặt về chính diện và giữ yên."],
+};
+const NEED = { FRONT: 12, FINAL: 12, LEFT: 17, RIGHT: -17 };
+
+const S = {
+  phase: "IDLE",        // IDLE | RUNNING | PAUSED | PROCESSING | READY | FAILED | DONE
+  stage: "FRONT",
+  landmarker: null, stream: null, rafId: null,
+  sessionId: null, workerId: null,
+  frames: { FRONT: [], LEFT: [], RIGHT: [], FINAL: [] },
+  uploaded: { FRONT: false, LEFT: false, RIGHT: false, FINAL: false },
+  topologySent: false, uploading: false,
+  holdStart: 0, lastCapture: 0,
+  yaw: 0, faceCount: 0, lastLm: null, lastTone: "cyan",
+  lastVideoTime: -1,
+  result: null,
+};
+
+/* ───────────────────────── UI ───────────────────────── */
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, (c) =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+function paintIdentity() {
+  const cd = ARGS.worker_code || "";
+  const nm = ARGS.worker_name || "";
+  $("who").innerHTML = cd
+    ? `<b>${esc(cd)}</b>${nm ? " · " + esc(nm) : ""}`
+    : "Chưa chọn công nhân";
+}
+function setVal(el, text, cls) {
+  el.textContent = text;
+  el.className = "v" + (cls ? " " + cls : "");
+}
+function setGuide(main, sub, cls) {
+  guideMain.textContent = main;
+  guideMain.className = "main" + (cls ? " " + cls : "");
+  if (sub !== undefined) guideSub.textContent = sub;
+}
+function showMsg(text, kind) {
+  msgBox.textContent = text || "";
+  msgBox.className = "msg" + (text ? " show " : " ") + (kind || "");
+  setHeight();
+}
+function syncProgress() {
+  const done = STAGES.filter((s) => S.uploaded[s]).length;
+  progEls.forEach((el, i) => {
+    el.className = "";
+    if (i < done) el.classList.add("done");
+    else if (i === done && (S.phase === "RUNNING" || S.phase === "PAUSED")) el.classList.add("cur");
+  });
+}
+function syncButtons() {
+  const running = S.phase === "RUNNING" || S.phase === "PAUSED";
+  btnStart.disabled = !(S.phase === "IDLE" || S.phase === "FAILED");
+  btnPause.disabled = !running;
+  btnPause.textContent = S.phase === "PAUSED" ? "TIẾP TỤC" : "TẠM DỪNG";
+  btnRetry.disabled = !(running || S.phase === "FAILED" || S.phase === "READY");
+  btnSave.disabled = S.phase !== "READY";
+  btnCancel.disabled = !(running || S.phase === "PROCESSING" || S.phase === "READY" || S.phase === "FAILED");
+  syncProgress();
+}
+function syncStatus() {
+  setVal(stCam, S.stream ? "Đã kết nối" : "Chưa kết nối", S.stream ? "ok" : "");
+  if (S.faceCount > 1) setVal(stFace, "Nhiều khuôn mặt", "warn");
+  else if (S.faceCount === 1) setVal(stFace, "Đã phát hiện", "on");
+  else setVal(stFace, "Chưa phát hiện", "");
+
+  if (S.phase === "IDLE") setVal(stProg, "Chưa bắt đầu", "");
+  else if (S.phase === "PROCESSING") setVal(stProg, "Đang hoàn tất", "on");
+  else if (S.phase === "READY" || S.phase === "DONE") setVal(stProg, "Đã hoàn tất", "ok");
+  else if (S.phase === "FAILED") setVal(stProg, "Chưa hoàn tất", "warn");
+  else setVal(stProg, "Đang quét", "on");
+
+  if (S.phase === "IDLE") { setVal(stQual, "—", ""); setVal(stReg, "—", ""); }
+  else if (S.phase === "READY" || S.phase === "DONE") { setVal(stQual, "Đạt", "ok"); setVal(stReg, "Thành công", "ok"); }
+  else if (S.phase === "FAILED") { setVal(stQual, "Chưa đạt", "warn"); setVal(stReg, "Thất bại", "err"); }
+  else if (S.phase === "PROCESSING") { setVal(stQual, "Đạt", "ok"); setVal(stReg, "Đang xử lý", "on"); }
+  else { setVal(stQual, "Đang kiểm tra", ""); setVal(stReg, "—", ""); }
+}
+
+/* ───────────────────────── MediaPipe ───────────────────────── */
+async function initLandmarker() {
+  if (S.landmarker) return S.landmarker;
+  const fileset = await FilesetResolver.forVisionTasks("./vendor/wasm");
+  const opts = {
+    runningMode: "VIDEO",
+    numFaces: 2,                    // phát hiện được trường hợp có nhiều khuôn mặt
+    minFaceDetectionConfidence: 0.55,
+    minFacePresenceConfidence: 0.55,
+    minTrackingConfidence: 0.55,
+    outputFaceBlendshapes: false,
+    outputFacialTransformationMatrixes: true,
+  };
+  try {
+    S.landmarker = await FaceLandmarker.createFromOptions(fileset, {
+      baseOptions: { modelAssetPath: "./vendor/face_landmarker.task", delegate: "GPU" }, ...opts,
+    });
+  } catch (e) {
+    S.landmarker = await FaceLandmarker.createFromOptions(fileset, {
+      baseOptions: { modelAssetPath: "./vendor/face_landmarker.task", delegate: "CPU" }, ...opts,
+    });
+  }
+  return S.landmarker;
+}
+
+/* ───────────────────────── Camera ───────────────────────── */
+async function startCamera() {
+  if (S.stream) return;
+  S.stream = await navigator.mediaDevices.getUserMedia({
+    video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: "user" }, audio: false,
+  });
+  vid.srcObject = S.stream;
+  await vid.play();
+  veil.style.display = "none";
+  badge.style.display = "flex";
+}
+function stopCamera() {
+  if (S.stream) { S.stream.getTracks().forEach((t) => t.stop()); S.stream = null; }
+  vid.srcObject = null;
+  veil.style.display = "flex";
+  badge.style.display = "none";
+}
+
+/* ───────────────────────── API ───────────────────────── */
+async function api(path, method = "GET", body = null) {
+  const res = await fetch(ARGS.api_base.replace(/\/$/, "") + path, {
+    method,
+    headers: Object.assign({ "Content-Type": "application/json" },
+      ARGS.token ? { Authorization: "Bearer " + ARGS.token } : {}),
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  let data = null;
+  try { data = await res.json(); } catch (e) { data = null; }
+  if (!res.ok) {
+    const d = data && (data.detail || data.message);
+    throw new Error(typeof d === "string" ? d : (d ? JSON.stringify(d) : "HTTP " + res.status));
+  }
+  return data;
+}
+
+/* ───────────────────────── Chất lượng frame (nội bộ) ───────────────────────── */
+const sharpCanvas = document.createElement("canvas");
+function sharpness(ctx, x, y, w, h) {
+  if (w < 8 || h < 8) return 0;
+  const s = 72;
+  sharpCanvas.width = s; sharpCanvas.height = s;
+  const t = sharpCanvas.getContext("2d", { willReadFrequently: true });
+  t.drawImage(ctx.canvas, x, y, w, h, 0, 0, s, s);
+  const d = t.getImageData(0, 0, s, s).data;
+  const g = new Float32Array(s * s);
+  for (let i = 0; i < s * s; i++) g[i] = 0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2];
+  let sum = 0, sum2 = 0, n = 0;
+  for (let yy = 1; yy < s - 1; yy++) {
+    for (let xx = 1; xx < s - 1; xx++) {
+      const i = yy * s + xx;
+      const lap = 4 * g[i] - g[i - 1] - g[i + 1] - g[i - s] - g[i + s];
+      sum += lap; sum2 += lap * lap; n++;
+    }
+  }
+  const mean = sum / n;
+  return Math.min(1, Math.max(0, sum2 / n - mean * mean) / 900);
+}
+
+const capCanvas = document.createElement("canvas");
+function captureFrame(lm, matrix) {
+  const W = vid.videoWidth, H = vid.videoHeight;
+  if (!W || !H) return null;
+  const scale = Math.min(1, 640 / W);
+  capCanvas.width = Math.round(W * scale);
+  capCanvas.height = Math.round(H * scale);
+  const ctx = capCanvas.getContext("2d");
+  ctx.drawImage(vid, 0, 0, capCanvas.width, capCanvas.height);   // KHÔNG lật: landmark ở hệ ảnh gốc
+
+  const xs = lm.map((p) => p.x * capCanvas.width);
+  const ys = lm.map((p) => p.y * capCanvas.height);
+  const x0 = Math.max(0, Math.min(...xs)), x1 = Math.min(capCanvas.width, Math.max(...xs));
+  const y0 = Math.max(0, Math.min(...ys)), y1 = Math.min(capCanvas.height, Math.max(...ys));
+  const sharp = sharpness(ctx, x0, y0, x1 - x0, y1 - y0);
+  const faceFrac = ((x1 - x0) / capCanvas.width) * ((y1 - y0) / capCanvas.height);
+  const q = 0.5 * sharp + 0.35 * Math.min(1, faceFrac / 0.16) + 0.15;
+
+  return {
+    image_base64: capCanvas.toDataURL("image/jpeg", 0.9),
+    landmarks: lm.map((p) => [p.x, p.y, p.z || 0]),
+    keypoints5: keypoints5(lm, capCanvas.width, capCanvas.height),
+    transform_matrix: matrix ? Array.from(matrix.data || matrix) : null,
+    yaw: Number(S.yaw.toFixed(2)),
+    pitch: 0, roll: 0,
+    timestamp_ms: Math.round(performance.now()),
+    quality_hint: Number(q.toFixed(3)),
+    face_count: 1,
+    _q: q,
+  };
+}
+
+/* ───────────────────────── Upload / hoàn tất ───────────────────────── */
+async function uploadStage(stage) {
+  const frames = S.frames[stage];
+  if (!frames.length) return false;
+  const payload = {
+    pose: stage,
+    frames: frames.map(({ _q, ...rest }) => rest),
+    coverage: { frames: frames.length },
+  };
+  if (!S.topologySent) {
+    payload.topology_edges = CONN.tesselation.map((c) => [c.start, c.end]);
+    S.topologySent = true;
+  }
+  try {
+    const res = await api(`/workers/${ARGS.worker_id}/face-scan/sessions/${S.sessionId}/poses`, "PUT", payload);
+    if (res && res.success === false) {
+      showMsg(res.message || "Chưa thu được mẫu đạt chất lượng cho bước này.", "warn");
+      S.topologySent = false;
+      return false;
+    }
+    S.uploaded[stage] = true;
+    syncButtons();
+    return true;
+  } catch (e) {
+    S.topologySent = false;
+    showMsg(e.message || "Không gửi được dữ liệu quét.", "err");
+    return false;
+  }
+}
+
+async function finishScan() {
+  S.phase = "PROCESSING";
+  syncStatus(); syncButtons();
+  setGuide("ĐANG HOÀN TẤT ĐĂNG KÝ", "Hệ thống đang xử lý dữ liệu khuôn mặt, vui lòng giữ nguyên.", "");
+  try {
+    const res = await api(`/workers/${ARGS.worker_id}/face-scan/sessions/${S.sessionId}/complete`, "POST", {});
+    S.result = res;
+    if (res.registered) {
+      S.phase = "READY";
+      setGuide("ĐĂNG KÝ KHUÔN MẶT THÀNH CÔNG", "Bấm “XÁC NHẬN VÀ LƯU” để hoàn tất.", "ok");
+      showMsg("Khuôn mặt đã được đăng ký. Bấm “XÁC NHẬN VÀ LƯU” để hoàn tất.", "ok");
+    } else {
+      S.phase = "FAILED";
+      setGuide("CHƯA THỂ HOÀN TẤT ĐĂNG KÝ", "Hệ thống nhận diện chưa sẵn sàng. Vui lòng báo quản trị viên.", "warn");
+      showMsg(
+        "Chưa thể hoàn tất đăng ký nhận diện khuôn mặt vì mô-đun nhận diện chưa sẵn sàng. " +
+        "Dữ liệu khuôn mặt đã quét không được dùng để báo đăng ký thành công. " +
+        "Vui lòng liên hệ quản trị viên hoặc thử lại sau.", "warn");
+    }
+    syncStatus(); syncButtons();
+  } catch (e) {
+    S.phase = "FAILED";
+    setGuide("ĐĂNG KÝ CHƯA HOÀN TẤT", "Đã xảy ra lỗi khi lưu dữ liệu.", "warn");
+    showMsg(e.message || "Không hoàn tất được đăng ký.", "err");
+    syncStatus(); syncButtons();
+  }
+  setHeight();
+}
+
+function advanceStage() {
+  if (S.uploading) return;
+  S.uploading = true;
+  const i = STAGES.indexOf(S.stage);
+  const cur = S.stage;
+  S.frames[cur] = S.frames[cur].slice().sort((a, b) => b._q - a._q).slice(0, 3);
+  uploadStage(cur).then((ok) => {
+    S.uploading = false;
+    if (!ok) { S.holdStart = 0; return; }
+    if (i >= STAGES.length - 1) {
+      finishScan();
+      return;
+    }
+    S.stage = STAGES[i + 1];
+    S.holdStart = 0; S.lastCapture = 0;
+    const g = GUIDE[S.stage];
+    guideStep.textContent = g[0];
+    setGuide(g[1], g[2], "");
+    syncButtons();
+  });
+}
+
+/* ───────────────────────── Vòng lặp nhận diện ───────────────────────── */
+function loop() {
+  if (!(S.phase === "RUNNING" || S.phase === "PAUSED")) return;
+  S.rafId = requestAnimationFrame(loop);
+
+  const W = ov.clientWidth, H = ov.clientHeight;
+  if (!W || !H) return;
+  if (ov.width !== W * devicePixelRatio || ov.height !== H * devicePixelRatio) {
+    ov.width = W * devicePixelRatio; ov.height = H * devicePixelRatio;
+    ov.getContext("2d").setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
+  }
+  const ctx = ov.getContext("2d");
+
+  if (S.phase === "PAUSED") {
+    drawFaceId(ctx, S.lastLm, W, H, performance.now(), S.yaw, { active: false, tone: S.lastTone });
+    return;
+  }
+  if (!vid.videoWidth || vid.currentTime === S.lastVideoTime) return;
+  S.lastVideoTime = vid.currentTime;
+
+  let res = null;
+  try {
+    res = S.landmarker.detectForVideo(vid, performance.now());
+  } catch (e) {
+    showMsg("Không xử lý được hình ảnh từ camera.", "err");
+    return;
+  }
+
+  const faces = (res && res.faceLandmarks) || [];
+  S.faceCount = faces.length;
+  const lm = faces[0] || null;
+  const matrix = res && res.facialTransformationMatrixes && res.facialTransformationMatrixes[0];
+  S.lastLm = lm;
+
+  if (!lm) {
+    drawFaceId(ctx, null, W, H, 0, 0, {});
+    setGuide("KHÔNG THẤY KHUÔN MẶT", "Đưa khuôn mặt vào giữa khung hình.", "warn");
+    S.holdStart = 0;
+    syncStatus();
+    return;
+  }
+  if (faces.length > 1) {
+    drawFaceId(ctx, lm, W, H, performance.now(), 0, { active: false, tone: "warn" });
+    setGuide("CÓ NHIỀU KHUÔN MẶT", "Chỉ để một người trong khung hình.", "warn");
+    S.holdStart = 0;
+    syncStatus();
+    return;
+  }
+
+  S.yaw = geomYaw(lm);
+  const eul = eulerFromMatrix(matrix ? (matrix.data || matrix) : null);
+  S.lastTone = S.uploaded[S.stage] ? "ok" : "cyan";
+  drawFaceId(ctx, lm, W, H, performance.now(), S.yaw, {
+    active: S.phase === "RUNNING", tone: S.lastTone,
+  });
+  syncStatus();
+
+  const g = GUIDE[S.stage];
+  guideStep.textContent = g[0];
+  if (!stageSatisfied(S.stage, S.yaw)) {
+    setGuide(g[1], hintFor(S.stage, S.yaw), "warn");
+    S.holdStart = 0;
+    return;
+  }
+  setGuide(g[1], "Giữ yên…", "ok");
+
+  if (!S.holdStart) S.holdStart = performance.now();
+  if (S.frames[S.stage].length < 3 && performance.now() - S.lastCapture > 260) {
+    const f = captureFrame(lm, matrix);
+    if (f) { S.frames[S.stage].push(f); S.lastCapture = performance.now(); }
+  }
+  if (performance.now() - S.holdStart > 1100 && S.frames[S.stage].length >= 3) {
+    advanceStage();
+  }
+}
+
+function stageSatisfied(stage, yaw) {
+  if (stage === "FRONT" || stage === "FINAL") return Math.abs(yaw) <= NEED[stage];
+  if (stage === "LEFT") return yaw >= NEED.LEFT;
+  return yaw <= NEED.RIGHT;
+}
+function hintFor(stage, yaw) {
+  if (stage === "FRONT" || stage === "FINAL") {
+    return yaw > 0 ? "Xoay nhẹ về bên phải để nhìn thẳng." : "Xoay nhẹ về bên trái để nhìn thẳng.";
+  }
+  if (stage === "LEFT") return yaw < 0 ? "Đang quay sai hướng — hãy quay sang trái." : "Xoay thêm một chút sang trái.";
+  return yaw > 0 ? "Đang quay sai hướng — hãy quay sang phải." : "Xoay thêm một chút sang phải.";
+}
+
+/* ───────────────────────── Hành động ───────────────────────── */
+function resetAll() {
+  if (S.rafId) cancelAnimationFrame(S.rafId);
+  S.rafId = null;
+  stopCamera();
+  S.phase = "IDLE"; S.stage = "FRONT";
+  S.sessionId = null; S.workerId = null;
+  S.frames = { FRONT: [], LEFT: [], RIGHT: [], FINAL: [] };
+  S.uploaded = { FRONT: false, LEFT: false, RIGHT: false, FINAL: false };
+  S.topologySent = false; S.uploading = false;
+  S.holdStart = 0; S.lastCapture = 0;
+  S.faceCount = 0; S.lastLm = null; S.yaw = 0; S.result = null;
+  const ctx = ov.getContext("2d");
+  ctx.clearRect(0, 0, ov.width, ov.height);
+  guideStep.textContent = "SẴN SÀNG";
+  setGuide("ĐĂNG KÝ KHUÔN MẶT", "Công nhân ngồi trước camera, bỏ mũ và kính nếu có.", "");
+  showMsg("");
+  syncStatus(); syncButtons(); setHeight();
+}
+
+async function begin() {
+  if (!ARGS.worker_id) { showMsg("Chưa chọn công nhân.", "err"); return; }
+  showMsg("");
+  btnStart.disabled = true;
+  try {
+    setGuide("ĐANG KHỞI ĐỘNG CAMERA", "Vui lòng chờ trong giây lát…", "");
+    await startCamera();
+    await initLandmarker();
+
+    const res = await api(`/workers/${ARGS.worker_id}/face-scan/sessions`, "POST", {
+      is_re_register: !!ARGS.is_reregister,
+      scan_type: "RGB_ESTIMATED_MESH",
+      consent_ack: true,
+      device_info: { user_agent: navigator.userAgent, video: vid.videoWidth + "x" + vid.videoHeight },
+    });
+    S.sessionId = res.session.scan_id;
+    S.workerId = ARGS.worker_id;
+    S.frames = { FRONT: [], LEFT: [], RIGHT: [], FINAL: [] };
+    S.uploaded = { FRONT: false, LEFT: false, RIGHT: false, FINAL: false };
+    S.topologySent = false;
+    S.phase = "RUNNING"; S.stage = "FRONT";
+    const g = GUIDE.FRONT;
+    guideStep.textContent = g[0];
+    setGuide(g[1], g[2], "");
+    syncStatus(); syncButtons();
+    S.lastVideoTime = -1;
+    loop();
+  } catch (e) {
+    S.phase = "FAILED";
+    const m = String(e && e.message ? e.message : e);
+    setGuide("KHÔNG KẾT NỐI ĐƯỢC CAMERA", "Kiểm tra quyền truy cập camera của trình duyệt.", "warn");
+    showMsg(m, "err");
+    stopCamera();
+    syncStatus(); syncButtons();
+  }
+}
+
+function togglePause() {
+  if (S.phase === "RUNNING") {
+    S.phase = "PAUSED";
+    setGuide("ĐÃ TẠM DỪNG", "Bấm “TIẾP TỤC” để quay lại bước đang quét.", "");
+  } else if (S.phase === "PAUSED") {
+    S.phase = "RUNNING";
+    const g = GUIDE[S.stage];
+    guideStep.textContent = g[0];
+    setGuide(g[1], g[2], "");
+  }
+  syncButtons(); syncStatus();
+}
+
+async function cancel() {
+  const sid = S.sessionId;
+  const wid = ARGS.worker_id;
+  resetAll();
+  if (sid && wid) {
+    try { await api(`/workers/${wid}/face-scan/sessions/${sid}`, "DELETE"); } catch (e) { /* đã hủy cục bộ */ }
+  }
+  send("streamlit:setComponentValue", {
+    value: { event: "scan_cancelled", worker_id: wid },
+    dataType: "json",
+  });
+}
+
+function confirmAndSave() {
+  if (S.phase !== "READY" || !S.result) return;
+  const s = S.result.session || {};
+  send("streamlit:setComponentValue", {
+    value: {
+      event: "scan_confirmed",
+      worker_id: ARGS.worker_id,
+      scan_id: S.sessionId,
+      registered: !!S.result.registered,
+      face_status: s.face_registration_status || "",
+      completed_at: s.completed_at || null,
+    },
+    dataType: "json",
+  });
+  S.phase = "DONE";
+  syncStatus(); syncButtons();
+  setGuide("ĐÃ XÁC NHẬN", "Đang chuyển sang bước xác nhận đăng ký…", "ok");
+}
+
+/* ───────────────────────── Wire up ───────────────────────── */
+btnStart.addEventListener("click", begin);
+btnPause.addEventListener("click", togglePause);
+btnSave.addEventListener("click", confirmAndSave);
+btnCancel.addEventListener("click", cancel);
+btnRetry.addEventListener("click", async () => {
+  const sid = S.sessionId, wid = ARGS.worker_id;
+  resetAll();
+  if (sid && wid) {
+    try { await api(`/workers/${wid}/face-scan/sessions/${sid}`, "DELETE"); } catch (e) { /* bỏ qua */ }
+  }
+  begin();
+});
+
+window.addEventListener("resize", setHeight);
+paintIdentity(); syncStatus(); syncButtons(); setHeight();
+send("streamlit:componentReady", { apiVersion: 1 });
+setTimeout(setHeight, 300);
+</script>
+</body>
+</html>

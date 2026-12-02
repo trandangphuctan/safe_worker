@@ -84,7 +84,9 @@ class WorkerRepository:
         active_workers = sum(1 for w in workers if w.status == "ACTIVE")
         inactive_workers = sum(1 for w in workers if w.status != "ACTIVE")
         face_not_registered = sum(1 for w in workers if (w.face_registration_status or "NOT_REGISTERED") == "NOT_REGISTERED")
-        face_registering = sum(1 for w in workers if w.face_registration_status == "REGISTERING")
+        # Bao gồm cả trạng thái legacy REGISTERING và các trạng thái của luồng quét 3D v2.1
+        _in_progress = ("REGISTERING", "SCANNING", "SCAN_COMPLETED", "PROCESSING", "WAITING_FOR_MODEL")
+        face_registering = sum(1 for w in workers if w.face_registration_status in _in_progress)
         face_registered = sum(1 for w in workers if w.face_registration_status == "REGISTERED")
         face_registration_failed = sum(1 for w in workers if w.face_registration_status == "REGISTRATION_FAILED")
 

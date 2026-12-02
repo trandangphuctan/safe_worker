@@ -14,7 +14,12 @@ Chạy bộ test UI, không cần webcam, backend hay MySQL:
 
 Các test JavaScript cần Node.js trong PATH (dùng thư viện có sẵn, không cần `npm install`). Nếu thiếu Node.js, test JavaScript được báo **SKIP**. Thiết bị camera và DOM chỉ được thay thế bên trong bộ test; ứng dụng không có mock camera. Xem phạm vi và các bước kiểm thử thực tế trong [docs/webcam_test_cases.md](docs/webcam_test_cases.md).
 
-YOLO hiện vẫn đang thử nghiệm; ArcFace và MiniFASNet chưa tích hợp.
+YOLO hiện vẫn đang thử nghiệm; MiniFASNet chưa tích hợp.
+
+**Đăng ký khuôn mặt (v2.1):** HR quét khuôn mặt 3D trực tiếp trên webcam (MediaPipe Face
+Landmarker 478 điểm, lưới mesh theo thời gian thực, xoay đầu FRONT → LEFT → RIGHT → FINAL)
+thay cho việc chụp 3 ảnh thủ công. Backend dựng mô hình 3D **ước lượng** (GLB/OBJ/PLY) và
+tạo embedding **ArcFace** thật (w600k_r50, 512-d). Chi tiết: [docs/face_scan_3d.md](docs/face_scan_3d.md).
 
 ---
 
@@ -54,27 +59,32 @@ safe-worker/
 │       ├── repositories/               # Data Access Layer (thao tác Database)
 │       │   └── __init__.py
 │       │
-│       └── ai/                         # Module tích hợp các model AI sau này
+│       └── ai/                         # Module tích hợp các model AI
 │           ├── __init__.py
-│           ├── arcface/                # ArcFace / InsightFace (Face Recognition)
+│           ├── arcface/                # ArcFace ONNX 512-d + align 5 điểm
+│           ├── face_mesh/              # Hợp nhất landmark đa góc -> OBJ/PLY/GLB
 │           ├── anti_spoofing/          # MiniFASNet (Liveness Detection)
 │           └── ppe/                    # YOLOv11 (Helmet & Vest Detection)
 │
 ├── frontend/
 │   ├── Home.py                         # Trang khởi chạy chính Streamlit
+│   ├── face_scan_component.py          # Wrapper Streamlit cho trình quét 3D
+│   ├── components/face_scan_3d/        # MediaPipe Face Landmarker (WASM, chạy offline)
 │   └── pages/                          # Các trang phụ trợ Streamlit
 │
 ├── models/                             # Nơi lưu trữ trọng số/weights các model AI
 │   ├── yolo/
 │   ├── minifasnet/
-│   └── arcface/
+│   └── arcface/                        # w600k_r50.onnx (tự tải, xem docs/model_weights.md)
 │
 ├── storage/                            # Lưu trữ hình ảnh runtime
 │   ├── workers/                        # Ảnh chân dung khuôn mặt công nhân đăng ký
-│   └── attendance/                     # Ảnh chụp snapshot khi check-in/check-out
+│   ├── attendance/                     # Ảnh chụp snapshot khi check-in/check-out
+│   └── face_scans/                     # Mô hình 3D + landmark theo worker (xem docs/face_scan_3d.md)
 │
 ├── database/
-│   └── init.sql                        # Script khởi tạo Database & Tables MySQL
+│   ├── init.sql                        # Script khởi tạo Database & Tables MySQL
+│   └── migrate_v2_2_face_scan_3d.py    # Migration bảng quét 3D (idempotent)
 │
 ├── .env.example                        # File mẫu biến môi trường
 ├── .gitignore
@@ -156,6 +166,12 @@ cp .env.example .env
      Get-Content database/init.sql | mysql -u root -p
      ```
    - **Cách 3**: Import file `database/init.sql` qua phpMyAdmin / MySQL Workbench / DBeaver / Navicat.
+
+3. Nếu database đã tồn tại từ phiên bản trước, chạy migration bổ sung bảng quét 3D
+   (idempotent, không xóa/đổi bảng cũ):
+   ```powershell
+   .\venv\Scripts\python.exe database/migrate_v2_2_face_scan_3d.py
+   ```
 
 ---
 

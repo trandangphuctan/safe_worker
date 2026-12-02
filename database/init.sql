@@ -175,3 +175,87 @@ CREATE TABLE IF NOT EXISTS `audit_logs` (
     INDEX `idx_audit_logs_action` (`action`),
     INDEX `idx_audit_logs_created` (`created_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ════════════════════════════════════════════════════════════════════
+-- v2.2 — 3D FACE SCAN & ARCFACE ENROLLMENT (thêm mới, không phá bảng cũ)
+-- ════════════════════════════════════════════════════════════════════
+
+-- 11. Table: face_scan_sessions (phiên quét khuôn mặt 3D)
+CREATE TABLE IF NOT EXISTS `face_scan_sessions` (
+    `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `scan_id` VARCHAR(40) NOT NULL,
+    `worker_id` INT NOT NULL,
+    `status` VARCHAR(30) NOT NULL DEFAULT 'SCANNING'
+        COMMENT 'SCANNING, SCAN_COMPLETED, PROCESSING, COMPLETED, FAILED, CANCELLED',
+    `scan_type` VARCHAR(30) NOT NULL DEFAULT 'RGB_ESTIMATED_MESH'
+        COMMENT 'RGB_ESTIMATED_MESH (ước lượng) hoặc DEPTH_SENSOR_MESH (depth thật)',
+    `poses_received` JSON NULL,
+    `pose_coverage` JSON NULL,
+    `frames_accepted` INT NOT NULL DEFAULT 0,
+    `frames_rejected` INT NOT NULL DEFAULT 0,
+    `landmark_count` INT NULL,
+    `vertex_count` INT NULL,
+    `triangle_count` INT NULL,
+    `quality_score` FLOAT NULL,
+    `arcface_status` VARCHAR(30) NOT NULL DEFAULT 'PENDING'
+        COMMENT 'PENDING, COMPLETED, UNAVAILABLE, FAILED',
+    `arcface_model_version` VARCHAR(50) NULL,
+    `embeddings_created` INT NOT NULL DEFAULT 0,
+    `resulting_face_status` VARCHAR(30) NULL,
+    `created_by` VARCHAR(50) NULL,
+    `device_info` JSON NULL,
+    `notes` TEXT NULL,
+    `error_message` TEXT NULL,
+    `storage_dir` VARCHAR(255) NULL,
+    `started_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    `completed_at` DATETIME NULL,
+    UNIQUE KEY `uk_face_scan_scan_id` (`scan_id`),
+    KEY `ix_face_scan_sessions_worker_id` (`worker_id`),
+    KEY `ix_face_scan_sessions_status` (`status`),
+    CONSTRAINT `fk_face_scan_sessions_worker`
+        FOREIGN KEY (`worker_id`) REFERENCES `workers` (`id`)
+        ON DELETE CASCADE ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 12. Table: face_3d_models (file GLB/OBJ/PLY của phiên quét)
+CREATE TABLE IF NOT EXISTS `face_3d_models` (
+    `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `session_id` INT NOT NULL,
+    `worker_id` INT NOT NULL,
+    `scan_id` VARCHAR(40) NOT NULL,
+    `model_format` VARCHAR(10) NOT NULL COMMENT 'GLB, OBJ, PLY, JSON',
+    `file_path` VARCHAR(255) NOT NULL,
+    `file_size_bytes` INT NULL,
+    `vertex_count` INT NULL,
+    `triangle_count` INT NULL,
+    `point_count` INT NULL,
+    `is_primary` TINYINT(1) NOT NULL DEFAULT 0,
+    `model_version` VARCHAR(50) NULL,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    KEY `ix_face_3d_models_session_id` (`session_id`),
+    KEY `ix_face_3d_models_worker_id` (`worker_id`),
+    KEY `ix_face_3d_models_scan_id` (`scan_id`),
+    CONSTRAINT `fk_face_3d_models_session`
+        FOREIGN KEY (`session_id`) REFERENCES `face_scan_sessions` (`id`)
+        ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT `fk_face_3d_models_worker`
+        FOREIGN KEY (`worker_id`) REFERENCES `workers` (`id`)
+        ON DELETE CASCADE ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 13. Table: face_consents (đồng ý thu thập dữ liệu sinh trắc học)
+CREATE TABLE IF NOT EXISTS `face_consents` (
+    `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `worker_id` INT NOT NULL,
+    `consent_version` VARCHAR(20) NOT NULL DEFAULT '1.0',
+    `method` VARCHAR(30) NOT NULL DEFAULT 'HR_WITNESSED',
+    `granted_by` VARCHAR(50) NULL,
+    `granted_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `revoked_at` DATETIME NULL,
+    `notes` TEXT NULL,
+    KEY `ix_face_consents_worker_id` (`worker_id`),
+    CONSTRAINT `fk_face_consents_worker`
+        FOREIGN KEY (`worker_id`) REFERENCES `workers` (`id`)
+        ON DELETE CASCADE ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

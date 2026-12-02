@@ -347,31 +347,42 @@ class WorkerService:
         is_re_register: bool = False,
     ) -> FaceRegistrationPrepareResponse:
         """
-        Thu thập và đánh giá chất lượng các góc khuôn mặt chuẩn bị cho Phase 2 (ArcFace).
-        KHÔNG tạo embedding giả và KHÔNG tự đánh dấu REGISTERED khi chưa có model ArcFace.
-        Nếu đăng ký lại bị thất bại, dữ liệu sinh trắc học cũ (nếu có) vẫn được giữ nguyên.
-        """
-        has_existing_biometrics = bool(worker.face_embedding) or worker.face_registration_status == "REGISTERED"
+        Thu thập frame, đánh giá chất lượng bằng OpenCV, rồi chạy ArcFace thật.
 
+        Luồng:
+          1. Kiểm tra đủ 3 góc (FRONT/LEFT/RIGHT).
+          2. Đánh giá chất lượng từng frame bằng OpenCV (blur, brightness, resolution).
+          3. Nếu tất cả đạt → gọi ArcFaceService.register() để:
+             a. Align + embed từng góc bằng ArcFace ONNX thật.
+             b. Tính embedding đại diện (weighted mean, L2-normalised).
+             c. Lưu vào bảng face_embeddings.
+             d. Cập nhật workers.face_embedding + face_registration_status = REGISTERED.
+          4. Nếu ArcFace chưa có weights → trạng thái WAITING_FOR_MODEL.
+          5. Dữ liệu sinh trắc học cũ được bảo toàn nếu re-register thất bại.
+        """
+        from backend.app.services.arcface_service import arcface_service  # lazy import
+
+        has_existing_biometrics = (
+            bool(worker.face_embedding) or worker.face_registration_status == "REGISTERED"
+        )
+
+        # ── Bước 1: kiểm tra đủ góc ──────────────────────────────
         poses_received = {f.pose_type.strip().upper() for f in frames}
         missing_poses = [p for p in VALID_POSE_TYPES if p not in poses_received]
         if missing_poses:
             if not has_existing_biometrics:
-                worker_repository.update(
-                    db,
-                    worker,
-                    {
-                        "face_registration_status": "REGISTRATION_FAILED",
-                        "face_registration_notes": f"Thiếu góc chụp bắt buộc: {', '.join(missing_poses)}.",
-                    },
-                )
+                worker_repository.update(db, worker, {
+                    "face_registration_status": "REGISTRATION_FAILED",
+                    "face_registration_notes": f"Thiếu góc chụp bắt buộc: {', '.join(missing_poses)}.",
+                })
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Cần thu thập đủ 3 góc (FRONT, LEFT, RIGHT). Đang thiếu: {', '.join(missing_poses)}.",
+                detail=f"Cần đủ 3 góc (FRONT, LEFT, RIGHT). Đang thiếu: {', '.join(missing_poses)}.",
             )
 
+        # ── Bước 2: đánh giá chất lượng OpenCV từng frame ────────
         pose_results: List[FacePoseQualityResult] = []
-        accepted_paths: dict[str, str] = {}
+        accepted_paths: dict = {}
         all_accepted = True
 
         for item in frames:
@@ -395,36 +406,28 @@ class WorkerService:
             else:
                 all_accepted = False
 
-            pose_results.append(
-                FacePoseQualityResult(
-                    pose_type=pose,
-                    accepted=ok_q,
-                    width=w,
-                    height=h,
-                    blur_score=round(blur_score, 2),
-                    brightness=round(brightness, 2),
-                    saved_path=saved_path,
-                    message=q_msg,
-                )
-            )
+            pose_results.append(FacePoseQualityResult(
+                pose_type=pose,
+                accepted=ok_q,
+                width=w, height=h,
+                blur_score=round(blur_score, 2),
+                brightness=round(brightness, 2),
+                saved_path=saved_path,
+                message=q_msg,
+            ))
 
+        # Nếu có frame không đạt chất lượng → dừng sớm
         if not all_accepted:
-            notes = "Một hoặc nhiều góc ảnh không đạt chất lượng camera. Dữ liệu cũ (nếu có) vẫn được giữ nguyên."
+            notes = "Một hoặc nhiều góc ảnh không đạt chất lượng. Dữ liệu cũ (nếu có) vẫn được giữ nguyên."
             if not has_existing_biometrics:
-                worker_repository.update(
-                    db,
-                    worker,
-                    {
-                        "face_registration_status": "REGISTRATION_FAILED",
-                        "face_registration_notes": notes,
-                    },
-                )
+                worker_repository.update(db, worker, {
+                    "face_registration_status": "REGISTRATION_FAILED",
+                    "face_registration_notes": notes,
+                })
             else:
-                worker_repository.update(
-                    db,
-                    worker,
-                    {"face_registration_notes": f"[Đăng ký lại thất bại] {notes}"},
-                )
+                worker_repository.update(db, worker, {
+                    "face_registration_notes": f"[Đăng ký lại thất bại] {notes}",
+                })
             return FaceRegistrationPrepareResponse(
                 success=False,
                 worker_id=worker.id,
@@ -437,34 +440,40 @@ class WorkerService:
                 pose_results=pose_results,
             )
 
-        # Tất cả góc đạt chất lượng -> chuyển sang REGISTERING (chờ Phase 2 ArcFace)
-        # Bảo toàn dữ liệu cũ nếu đang đăng ký lại!
-        prep_note = (
-            f"Đã thu thập {len(accepted_paths)} góc (FRONT/LEFT/RIGHT) đạt chất lượng vào "
-            f"{datetime.now().strftime('%d/%m/%Y %H:%M:%S')}. Chờ tích hợp ArcFace (Phase 2) để tạo embedding."
-        )
-        upd_fields = {"face_registration_notes": prep_note}
-        if not has_existing_biometrics:
-            upd_fields["face_registration_status"] = "REGISTERING"
-            if not worker.face_image and "FRONT" in accepted_paths:
-                upd_fields["face_image"] = accepted_paths["FRONT"]
-        elif not is_re_register:
-            upd_fields["face_registration_status"] = "REGISTERING"
+        # ── Bước 3: gọi ArcFace thật ─────────────────────────────
+        # Chuẩn bị danh sách frames cho arcface_service (image_bytes + keypoints5)
+        arcface_frames = []
+        for item in frames:
+            pose = item.pose_type.strip().upper()
+            image_bytes = self._decode_image_bytes(item.image_base64)
+            # keypoints5: lấy từ item nếu có, không thì None (sẽ dùng resize fallback)
+            kps = getattr(item, "keypoints5", None)
+            arcface_frames.append({
+                "pose_type": pose,
+                "image_bytes": image_bytes,
+                "keypoints5": kps,
+            })
 
-        worker_repository.update(db, worker, upd_fields)
+        arc_result = arcface_service.register(
+            db=db,
+            worker=worker,
+            frames=arcface_frames,
+            is_re_register=is_re_register,
+        )
+
+        # Cập nhật ảnh đại diện hồ sơ nếu chưa có
+        if arc_result.success and not worker.face_image and "FRONT" in accepted_paths:
+            worker_repository.update(db, worker, {"face_image": accepted_paths["FRONT"]})
 
         return FaceRegistrationPrepareResponse(
-            success=True,
+            success=arc_result.success,
             worker_id=worker.id,
             worker_code=worker.worker_code,
-            face_registration_status=worker.face_registration_status,
-            arcface_integrated=False,
+            face_registration_status=arc_result.face_registration_status,
+            arcface_integrated=arc_result.arcface_integrated,
             is_re_register=is_re_register,
-            preserved_existing_biometrics=True,
-            message=(
-                "Đã thu thập đủ 3 góc khuôn mặt đạt chất lượng và lưu hồ sơ chuẩn bị. "
-                "Chưa thể hoàn tất đăng ký sinh trắc học vì mô-đun ArcFace (Phase 2) chưa được tích hợp."
-            ),
+            preserved_existing_biometrics=has_existing_biometrics,
+            message=arc_result.message,
             pose_results=pose_results,
         )
 
