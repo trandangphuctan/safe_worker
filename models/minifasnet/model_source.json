@@ -1,0 +1,69 @@
+{
+  "model_name": "MiniFASNetV2 (2.7_80x80)",
+  "model_type": "minifasnet_v2",
+  "onnx_file": "MiniFASNetV2.onnx",
+  "onnx_sha256": "fc892ba81915fbef51310073648701020be462dec83c6748c4d71977bd576117",
+  "onnx_bytes": 1744470,
+  "onnx_input": {
+    "name": "input",
+    "shape": [
+      1,
+      3,
+      80,
+      80
+    ],
+    "dtype": "tensor(float)"
+  },
+  "onnx_output": {
+    "name": "probs",
+    "shape": [
+      1,
+      3
+    ],
+    "dtype": "tensor(float)",
+    "activation": "softmax (đóng gói trong graph)"
+  },
+  "output_label_order": [
+    "fake",
+    "real",
+    "fake"
+  ],
+  "output_label_order_evidence": "test.py @ b6d5f04: 'if label == 1: print(\"... is Real Face\") else: (Fake Face)' -> index 1 = real, index 0 và 2 = fake. num_classes=3 (CrossEntropyLoss trong train_main.py; prob.weight shape (3,128)). Khớp với anti_spoof_predict.py: softmax(logits) rồi argmax.",
+  "preprocessing": {
+    "crop": "generate_patches.py::CropImage (scale=2.7, dịch khung khi chạm biên ảnh)",
+    "resize": "cv2.resize -> 80x80 (INTER_LINEAR, như CropImage gốc)",
+    "channel_order": "BGR ở input ONNX; graph tự hoán vị BGR->RGB (Conv 1x1 đóng gói, xác minh ở export parity)",
+    "pixel_scale": "chia 255 -> [0,1] NGAY TRƯỚC khi vào ONNX (to_tensor gốc KHÔNG chia 255; phần /255 được rút ra khỏi graph để đúng yêu cầu cấu hình)",
+    "layout": "NCHW float32, batch=1",
+    "normalization": "Không mean/std (không dùng chuẩn hoá của ArcFace)"
+  },
+  "weights_origin": {
+    "repository": "minivision-ai/Silent-Face-Anti-Spoofing",
+    "commit": "b6d5f04ad78778917853b25c778acef6d5626d15",
+    "file": "resources/anti_spoof_models/2.7_80x80_MiniFASNetV2.pth",
+    "url": "https://raw.githubusercontent.com/minivision-ai/Silent-Face-Anti-Spoofing/b6d5f04ad78778917853b25c778acef6d5626d15/resources/anti_spoof_models/2.7_80x80_MiniFASNetV2.pth",
+    "pth_sha256": "a5eb02e1843f19b5386b953cc4c9f011c3f985d0ee2bb9819eea9a142099bec0",
+    "pth_git_blob_sha1": "47c4af2023fb072c0f5b0e0ade4824053a0558e1",
+    "pth_bytes": 1849453,
+    "license": "Apache-2.0 (theo LICENSE của minivision-ai/Silent-Face-Anti-Spoofing)"
+  },
+  "export": {
+    "tool": "PyTorch 2.14.1 torch.onnx.export (dynamo=False, opset 17)",
+    "architecture_source": "src/model_lib/MiniFASNet.py @ b6d5f04 -> MiniFASNetV2(conv6_kernel=(5,5))",
+    "wrapper": "Conv1x1(hoán vị BGR->RGB) -> MiniFASNetV2 -> softmax(dim=1)",
+    "load_state_dict": "strict=True, bỏ tiền tố 'module.' - khớp 100% tham số",
+    "graph_parity_torch_vs_ort": "max|diff| = 1.19e-07 (5 ảnh ngẫu nhiên, torch nhận RGB vs ORT nhận BGR)",
+    "wrapper_check": "wrapper(BGR) == model(RGB) với max diff 0.0",
+    "torch_logits_black_image": [
+      -3.448089122772217,
+      -0.7002989649772644,
+      4.149278163909912
+    ],
+    "exported_at": "2026-12-04"
+  },
+  "verification": {
+    "note": "Accuracy thực tế trên dữ liệu công trường CHƯA được đánh giá. Ngưỡng LIVENESS_THRESHOLD phải hiệu chỉnh bằng dữ liệu kiểm thử đã gán nhãn trước khi bật bắt buộc (LIVENESS_REQUIRE_ON_ATTENDANCE=true).",
+    "probe_dataset": "Không có sẵn dataset đã gán nhãn trong repo -> không tự suy đoán, không tự hiệu chỉnh."
+  },
+  "preprocessing_warning": "to_tensor gốc trả float [0,255] (không chia 255). Bản ONNX này chuẩn hoá [0,1] bên ngoài graph. Thứ tự lớp/probabilities không đổi, nhưng nếu đối chiếu số với repo gốc thì phải nhân 255 trước khi đưa vào model gốc. Accuracy thực tế trên dữ liệu công trường chưa được đánh giá."
+}

@@ -55,10 +55,14 @@ storage/face_scans/*
 # Model weights / checkpoints (keep folders via .gitkeep)
 models/yolo/*
 !models/yolo/.gitkeep
-models/minifasnet/*
+models/minifasnet/*.onnx
 !models/minifasnet/.gitkeep
-models/arcface/*
+models/facefactory/*.onnx
+models/facefactory/YUNET_LICENSE.txt
+models/arcface/*.onnx
 !models/arcface/.gitkeep
 
-# Logs
+# Logs & temporary debug files
 *.log
+_tmp_*.py
+debug_*.jpg

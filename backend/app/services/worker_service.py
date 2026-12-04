@@ -54,6 +54,42 @@ class WorkerService:
         return bool(re.match(pattern, phone_clean))
 
     @staticmethod
+    def _validate_age(dob) -> None:
+        """
+        Kiểm tra công nhân đủ 18 tuổi.
+        Raise HTTPException 400 nếu chưa đủ tuổi hoặc ngày sinh tương lai.
+        """
+        if dob is None:
+            return  # Ngày sinh không bắt buộc — bỏ qua khi None
+        from datetime import date as _date
+        today = _date.today()
+        # Chuyển về date nếu là datetime hoặc string
+        if hasattr(dob, "date"):
+            dob = dob.date()
+        if isinstance(dob, str):
+            try:
+                from datetime import datetime as _dt
+                dob = _dt.strptime(dob[:10], "%Y-%m-%d").date()
+            except ValueError:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Ngày sinh không đúng định dạng."
+                )
+        if dob >= today:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Ngày sinh không hợp lệ (không được là ngày hôm nay hoặc tương lai)."
+            )
+        # Tính đủ 18 tuổi
+        birthday_this_year = dob.replace(year=today.year)
+        age = today.year - dob.year - (1 if birthday_this_year > today else 0)
+        if age < 18:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Công nhân phải đủ 18 tuổi mới được đăng ký (hiện tại {age} tuổi)."
+            )
+
+    @staticmethod
     def _decode_image_bytes(image_base64: str) -> bytes:
         img_str = image_base64.strip()
         if "," in img_str:
@@ -179,6 +215,9 @@ class WorkerService:
                 detail="Số điện thoại không hợp lệ (ví dụ: 0901234567)."
             )
 
+        # Kiểm tra đủ 18 tuổi
+        self._validate_age(data.date_of_birth)
+
         existing = worker_repository.get_by_worker_code(db, worker_code)
         if existing:
             raise HTTPException(
@@ -267,6 +306,7 @@ class WorkerService:
                 raise HTTPException(status_code=400, detail="Họ tên không được để trống.")
             update_data["full_name"] = fn
         if data.date_of_birth is not None:
+            self._validate_age(data.date_of_birth)
             update_data["date_of_birth"] = data.date_of_birth
         if data.gender is not None:
             update_data["gender"] = data.gender or None

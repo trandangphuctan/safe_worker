@@ -21,12 +21,15 @@ from datetime import date, datetime, timedelta
 from typing import Optional, List, Dict, Any, Tuple
 from xml.sax.saxutils import escape as xml_escape
 
+import cv2
+import numpy as np
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from backend.app.config import settings
-from backend.app.database import get_db
+from backend.app.database import SessionLocal, get_db
 from backend.app.models.admin import Admin
 from backend.app.models.worker import Worker
 from backend.app.repositories.admin_repository import admin_repository
@@ -56,6 +59,9 @@ from backend.app.services.auth_service import (
     require_hr_or_admin,
     resolve_department_scope,
 )
+from backend.app.ai.liveness.face_detect import face_detector, FaceDetectorUnavailable
+from backend.app.services.arcface_service import arcface_service
+from backend.app.services.liveness_service import liveness_service
 from backend.app.services.ppe_detection_service import ppe_detection_service
 
 logger = logging.getLogger(__name__)
@@ -156,6 +162,168 @@ def _extract_ppe_summary(ppe_res: Dict[str, Any]) -> Tuple[str, str, Optional[fl
 
     unique_reasons = list(dict.fromkeys(str(r) for r in reasons if r))
     return str(helmet_status), str(vest_status), ppe_conf, unique_reasons
+
+
+# ── Xác minh khuôn mặt (Liveness + danh tính) ──────────────────────────
+
+# face_status lưu vào attendance_checks (cột String(30) đã có sẵn — KHÔNG đổi DB)
+FACE_STATUS_LIVE = "LIVENESS_PASSED"
+FACE_STATUS_SPOOF = "LIVENESS_SPOOF"
+FACE_STATUS_UNCERTAIN = "LIVENESS_UNCERTAIN"
+FACE_STATUS_ERROR = "LIVENESS_ERROR"
+FACE_STATUS_UNAVAILABLE = "LIVENESS_UNAVAILABLE"
+FACE_STATUS_NOT_REQUIRED = "LIVENESS_NOT_REQUIRED"
+FACE_STATUS_DISABLED = "LIVENESS_DISABLED"
+FACE_STATUS_NOT_INTEGRATED = "NOT_INTEGRATED"
+
+_LIVENESS_STATUS_TO_FACE_STATUS = {
+    "LIVE": FACE_STATUS_LIVE,
+    "SPOOF": FACE_STATUS_SPOOF,
+    "UNCERTAIN": FACE_STATUS_UNCERTAIN,
+    "ERROR": FACE_STATUS_ERROR,
+    "UNAVAILABLE": FACE_STATUS_UNAVAILABLE,
+    "DISABLED": FACE_STATUS_DISABLED,
+}
+
+
+def _empty_face_check(face_status: str, liveness_status: Optional[str] = None) -> Dict[str, Any]:
+    return {
+        "face_status": face_status,
+        "liveness_status": liveness_status,
+        "liveness_score": None,
+        "liveness_message": None,
+        "liveness_required": False,
+        "identity_status": None,
+        "blocks": False,
+        "block_message": None,
+    }
+
+
+def _blocking_message(status: str, consumer_message: str) -> str:
+    """Thông báo tiếng Việt khi phải từ chối chấm công vì xác minh khuôn mặt."""
+    if status == "UNAVAILABLE":
+        return (
+            "Không thể xác minh khuôn mặt vì model Liveness chưa sẵn sàng. "
+            "Vui lòng liên hệ quản trị viên."
+        )
+    if status == "ERROR":
+        return "Không thể xác minh khuôn mặt do lỗi xử lý. Vui lòng thử lại sau ít phút."
+    if status == "SPOOF":
+        return "Không thể xác minh khuôn mặt: phát hiện ảnh/màn hình thay cho khuôn mặt thật."
+    if status == "UNCERTAIN":
+        return (
+            "Không thể xác minh khuôn mặt. Vui lòng nhìn thẳng vào camera, "
+            "đủ ánh sáng và thử lại."
+        )
+    return consumer_message or "Không thể xác minh khuôn mặt."
+
+
+def _verify_face(image_bytes: bytes, worker: Worker) -> Dict[str, Any]:
+    """
+    Bước 4 trong luồng Kiosk: phát hiện khuôn mặt -> MiniFASNet liveness
+    -> (nếu LIVE và công nhân đã đăng ký) ArcFace xác nhận đúng người.
+
+    KHÔNG bypass: khi `LIVENESS_REQUIRE_ON_ATTENDANCE=true`, mọi trạng thái khác
+    LIVE đều chặn chấm công. Khi model lỗi/thiếu -> trả trạng thái rõ ràng, không
+    giả lập điểm và không tự xác nhận chấm công.
+
+    Trả về dict phẳng, không chứa dữ liệu sinh trắc (không bbox, không landmark,
+    không embedding) để an toàn khi log.
+    """
+    enabled = bool(getattr(settings, "LIVENESS_ENABLED", False))
+    required = bool(getattr(settings, "LIVENESS_REQUIRE_ON_ATTENDANCE", False))
+
+    if not enabled:
+        # Module liveness tắt: giữ nguyên hành vi cũ (không chặn, không bịa điểm).
+        return _empty_face_check(FACE_STATUS_NOT_INTEGRATED, "DISABLED")
+
+    img = cv2.imdecode(np.frombuffer(image_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
+    if img is None:
+        res = _empty_face_check(FACE_STATUS_ERROR, "ERROR")
+        res.update({"liveness_required": required, "blocks": required,
+                    "block_message": "Không đọc được ảnh chấm công. Vui lòng chụp lại."})
+        return res
+
+    try:
+        result = liveness_service.check_image(img)
+    except Exception as exc:  # không để lỗi AI làm hỏng toàn bộ luồng chấm công
+        logger.error("[Attendance] Lỗi không xác định khi kiểm tra Liveness: %s", exc)
+        res = _empty_face_check(FACE_STATUS_ERROR, "ERROR")
+        res.update({"liveness_required": required, "blocks": required,
+                    "block_message": _blocking_message("ERROR", "")})
+        return res
+
+    face_status = _LIVENESS_STATUS_TO_FACE_STATUS.get(result.status, FACE_STATUS_ERROR)
+    out: Dict[str, Any] = {
+        "face_status": face_status,
+        "liveness_status": result.status,
+        "liveness_score": None if result.score is None else round(float(result.score), 4),
+        "liveness_message": result.message,
+        "liveness_required": required,
+        "identity_status": None,
+        "blocks": bool(result.blocks_attendance),
+        "block_message": None,
+    }
+
+    # Ghi log trạng thái + latency + phiên bản model (KHÔNG log điểm ảnh/vector)
+    logger.info(
+        "[Liveness] status=%s score=%s throttle=%s latency_ms=%.1f model=%s reason=%s required=%s",
+        result.status,
+        "null" if result.score is None else f"{result.score:.4f}",
+        "null",
+        result.latency_ms,
+        result.model_version,
+        result.reason_code,
+        required,
+    )
+
+    if result.blocks_attendance:
+        out["block_message"] = _blocking_message(result.status, result.message)
+        return out
+
+    # Chỉ xác thực danh tính khi Liveness đạt (LIVE)
+    if result.status == "LIVE":
+        out["identity_status"] = _verify_identity(img, worker, result)
+    elif result.status == "DISABLED":
+        out["face_status"] = FACE_STATUS_DISABLED
+    elif result.status not in _LIVENESS_STATUS_TO_FACE_STATUS:
+        out["face_status"] = FACE_STATUS_UNCERTAIN
+
+    return out
+
+
+def _verify_identity(img, worker: Worker, liveness_result) -> str:
+    """
+    ArcFace 1:N khi công nhân đã đăng ký khuôn mặt.
+    Chỉ trả trạng thái — KHÔNG lưu/log embedding.
+
+    Trạng thái: VERIFIED | MISMATCH | NOT_REGISTERED | SKIPPED | UNAVAILABLE
+    """
+    try:
+        if getattr(worker, "face_registration_status", None) != "REGISTERED":
+            return "NOT_REGISTERED"
+        if not arcface_service.is_available:
+            return "UNAVAILABLE"
+        # YuNet detect → keypoints5 để align ArcFace (cùng phân phối embedding đăng ký)
+        keypoints5 = None
+        try:
+            det = face_detector.detect(img)
+            if det is not None:
+                keypoints5 = det.get("keypoints5")
+        except Exception:
+            pass
+        ok, buf = cv2.imencode(".jpg", img, [int(cv2.IMWRITE_JPEG_QUALITY), 92])
+        if not ok:
+            return "SKIPPED"
+        res = arcface_service.identify(SessionLocal(), buf.tobytes(), keypoints5)
+        if not res.get("arcface_integrated"):
+            return "UNAVAILABLE"
+        if res.get("matched") and res.get("worker_id") == worker.id:
+            return "VERIFIED"
+        return "MISMATCH"
+    except Exception as exc:
+        logger.warning("[Attendance] Không xác thực được danh tính bằng ArcFace: %s", exc)
+        return "UNAVAILABLE"
 
 
 def _build_record_response(att) -> AttendanceRecordResponse:
@@ -413,9 +581,21 @@ def capture_attendance(data: AttendanceCaptureRequest, db: Session = Depends(get
     helmet_detected = ppe_res.get("helmet")
     vest_detected = ppe_res.get("safety_vest")
 
+    # 5b. Xác minh khuôn mặt (Liveness + danh tính) — chạy TRƯỚC quyết định nghiệp vụ
+    face_check = _verify_face(image_bytes, worker)
+
     # 6. Quyết định nghiệp vụ
+    liveness_block_msg = face_check["block_message"] if face_check["blocks"] else None
+    face_status = face_check["face_status"]
+
     if action == "CHECK_IN":
-        if overall_status == "PASS" and ppe_pass:
+        if liveness_block_msg:
+            # Xác minh khuôn mặt thất bại/không khả dụng trong khi bắt buộc xác minh
+            is_success = False
+            check_result = "FAIL"
+            failure_reason = liveness_block_msg
+            msg = f"Từ chối vào ca: {liveness_block_msg}"
+        elif overall_status == "PASS" and ppe_pass:
             is_success = True
             check_result = "PASS"
             failure_reason = None
@@ -431,10 +611,17 @@ def capture_attendance(data: AttendanceCaptureRequest, db: Session = Depends(get
             failure_reason = "; ".join(reasons) if reasons else status_msg
             msg = f"Chưa thể xác nhận vào ca: {status_msg}. Vui lòng đứng ngay ngắn trước camera và chụp lại!"
     else:  # CHECK_OUT
-        is_success = True
-        check_result = "PASS" if (overall_status == "PASS" and ppe_pass) else ("FAIL" if overall_status == "FAIL" else "UNKNOWN")
-        failure_reason = None if check_result == "PASS" else ("; ".join(reasons) if reasons else status_msg)
-        msg = f"Ra ca thành công! Trạng thái bảo hộ: {status_msg} ({worker.full_name})"
+        if liveness_block_msg:
+            # CHECK OUT cũng phải xác minh danh tính/liveness khi được cấu hình bắt buộc
+            is_success = False
+            check_result = "FAIL"
+            failure_reason = liveness_block_msg
+            msg = f"Từ chối ra ca: {liveness_block_msg}"
+        else:
+            is_success = True
+            check_result = "PASS" if (overall_status == "PASS" and ppe_pass) else ("FAIL" if overall_status == "FAIL" else "UNKNOWN")
+            failure_reason = None if check_result == "PASS" else ("; ".join(reasons) if reasons else status_msg)
+            msg = f"Ra ca thành công! Trạng thái bảo hộ: {status_msg} ({worker.full_name})"
 
     # 7. Ghi vào Database (luôn lưu attendance_check kể cả khi CHECK_IN FAIL/UNKNOWN)
     if is_success:
@@ -486,7 +673,8 @@ def capture_attendance(data: AttendanceCaptureRequest, db: Session = Depends(get
         helmet_status=helmet_status,
         vest_status=vest_status,
         ppe_confidence=ppe_confidence,
-        face_status="NOT_INTEGRATED",
+        face_status=face_status,
+        liveness_score=face_check["liveness_score"],
         failure_reason=failure_reason,
         work_area=getattr(worker, "work_area", None),
         image_path=f"{settings.ATTENDANCE_IMAGE_PATH}/{filename}".replace("\\", "/"),
@@ -495,7 +683,8 @@ def capture_attendance(data: AttendanceCaptureRequest, db: Session = Depends(get
     _mark_capture_cooldown(worker_code, action)
     logger.info(
         f"[Attendance] {action}: worker={worker_code}, success={is_success}, "
-        f"ppe={check_result} (H={helmet_status}, V={vest_status}, conf={ppe_confidence})"
+        f"ppe={check_result} (H={helmet_status}, V={vest_status}, conf={ppe_confidence}), "
+        f"liveness={face_check['face_status']}, identity={face_check['identity_status']}"
     )
 
     return AttendanceCaptureResponse(
@@ -515,7 +704,207 @@ def capture_attendance(data: AttendanceCaptureRequest, db: Session = Depends(get
         safety_vest=vest_detected,
         ppe_confidence=ppe_confidence,
         reasons=reasons,
+        liveness_status=face_check["liveness_status"],
+        liveness_score=face_check["liveness_score"],
+        liveness_message=face_check["liveness_message"],
+        liveness_required=bool(face_check["liveness_required"]),
+        identity_status=face_check["identity_status"],
     )
+
+
+# ──────────────────────────────────────────────────────────────
+# POST /capture/identify  —  Nhận diện khuôn mặt 1:N (không cần nhập mã)
+# Dùng cho Kiosk tự động: ArcFace tìm worker từ gallery, MiniFASNet liveness check.
+# KHÔNG ghi nhận chấm công, KHÔNG lưu ảnh — chỉ trả danh tính + liveness.
+# ──────────────────────────────────────────────────────────────
+
+class IdentifyRequest(BaseModel):
+    """Request nhận diện khuôn mặt không cần worker_code."""
+    image_base64: str = Field(..., description="Ảnh webcam dạng Base64 (JPEG)")
+
+
+@router.post(
+    "/capture/identify",
+    summary="Nhận diện khuôn mặt 1:N (Kiosk tự động, không cần nhập mã)",
+)
+def identify_face(data: IdentifyRequest, db: Session = Depends(get_db)):
+    """
+    Kiosk tự động nhận diện công nhân từ ảnh webcam:
+      1. MiniFASNet kiểm tra Liveness (nếu bật).
+      2. ArcFace 1:N khớp gallery face_embeddings.
+      3. Trả thông tin công nhân + trạng thái liveness.
+
+    Không ghi nhận chấm công, không lưu ảnh.
+    Không bypass khi LIVENESS_REQUIRE_ON_ATTENDANCE=true.
+    Nếu ArcFace chưa tích hợp hoặc gallery rỗng → trả arcface_integrated=false.
+    """
+    img_str = data.image_base64 or ""
+    raw_b64 = img_str.split(",", 1)[1] if "," in img_str else img_str
+    try:
+        image_bytes = base64.b64decode(raw_b64)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Dữ liệu ảnh base64 không hợp lệ.")
+    if len(image_bytes) < 32:
+        raise HTTPException(status_code=400, detail="Dữ liệu ảnh quá nhỏ hoặc trống.")
+
+    img_bgr = cv2.imdecode(np.frombuffer(image_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
+    if img_bgr is None:
+        raise HTTPException(status_code=400, detail="Không giải mã được ảnh JPEG.")
+
+    # ── Bước 1: Liveness ──────────────────────────────────────
+    liveness_status = "DISABLED"
+    liveness_message = "Kiểm tra khuôn mặt chưa được bật."
+    liveness_passed = True   # mặc định cho qua nếu tắt
+    liveness_score = None
+    liveness_required = bool(getattr(settings, "LIVENESS_REQUIRE_ON_ATTENDANCE", False))
+
+    if bool(getattr(settings, "LIVENESS_ENABLED", False)):
+        try:
+            live_res = liveness_service.check_image(img_bgr)
+            liveness_status = live_res.status
+            liveness_message = live_res.message
+            liveness_score = None if live_res.score is None else round(float(live_res.score), 4)
+            liveness_passed = not live_res.blocks_attendance
+        except Exception as exc:
+            logger.error("[identify] Lỗi Liveness: %s", exc)
+            liveness_status = "ERROR"
+            liveness_message = "Lỗi kiểm tra khuôn mặt."
+            liveness_passed = not liveness_required  # nếu bắt buộc → chặn
+
+    # ── Bước 2: ArcFace 1:N ──────────────────────────────────
+    worker_code: Optional[str] = None
+    worker_name: Optional[str] = None
+    worker_department: Optional[str] = None
+    worker_face_image: Optional[str] = None
+    worker_status_val: Optional[str] = None
+    similarity: Optional[float] = None
+    arcface_integrated = False
+    identity_status = "NOT_INTEGRATED"
+
+    # Phát hiện khuôn mặt bằng YuNet → keypoints5 để align ArcFace đúng.
+    # KHÔNG resize toàn ảnh: embedding phải cùng phân phối với embedding đăng ký
+    # (align 112x112 quanh 5 điểm landmark).
+    keypoints5 = None
+    try:
+        det = face_detector.detect(img_bgr)
+        if det is not None:
+            keypoints5 = det.get("keypoints5")
+    except Exception as exc:
+        logger.warning("[identify] YuNet detect lỗi (tiếp tục không align): %s", exc)
+
+    try:
+        arc_res = arcface_service.identify(db=db, image_bytes=image_bytes, keypoints5=keypoints5)
+        arcface_integrated = bool(arc_res.get("arcface_integrated", False))
+
+        if arcface_integrated:
+            if arc_res.get("matched"):
+                wid = arc_res.get("worker_id")
+                w = worker_repository.get_by_id(db, wid) if wid else None
+                if w:
+                    worker_code = w.worker_code
+                    worker_name = w.full_name
+                    worker_department = w.department
+                    worker_face_image = w.face_image
+                    worker_status_val = w.status
+                    similarity = arc_res.get("similarity")
+                    identity_status = "MATCHED"
+                else:
+                    identity_status = "NOT_FOUND"
+            else:
+                identity_status = "NOT_FOUND"
+                similarity = arc_res.get("similarity")
+        else:
+            identity_status = "NOT_INTEGRATED"
+    except Exception as exc:
+        logger.error("[identify] Lỗi ArcFace: %s", exc)
+        identity_status = "ERROR"
+
+    # ── Quyết định passed ─────────────────────────────────────
+    identified = identity_status == "MATCHED" and worker_code is not None
+    passed = liveness_passed and identified
+
+    return {
+        "passed": passed,
+        "liveness_status": liveness_status,
+        "liveness_score": liveness_score,
+        "liveness_message": liveness_message,
+        "liveness_required": liveness_required,
+        "arcface_integrated": arcface_integrated,
+        "identity_status": identity_status,
+        "similarity": round(float(similarity), 4) if similarity is not None else None,
+        "worker_code": worker_code,
+        "worker_name": worker_name,
+        "worker_department": worker_department,
+        "worker_face_image": worker_face_image,
+        "worker_status": worker_status_val,
+        "message": (
+            f"Nhận diện thành công: {worker_name} ({worker_code})"
+            if passed
+            else (
+                liveness_message if not liveness_passed
+                else (
+                    "Không tìm thấy công nhân trong hệ thống." if identity_status == "NOT_FOUND"
+                    else "Nhận diện khuôn mặt chưa sẵn sàng." if identity_status == "NOT_INTEGRATED"
+                    else "Không thể nhận diện khuôn mặt."
+                )
+            )
+        ),
+    }
+
+
+# ──────────────────────────────────────────────────────────────
+# POST /capture/face-verify  —  Kiểm tra khuôn mặt trước khi chấm công
+# ──────────────────────────────────────────────────────────────
+@router.post(
+    "/capture/face-verify",
+    summary="Kiểm tra Liveness (và danh tính nếu đã đăng ký) cho Kiosk",
+)
+def verify_face_before_capture(data: AttendanceCaptureRequest, db: Session = Depends(get_db)):
+    """
+    Kiểm tra khuôn mặt trước khi ghi nhận chấm công — dùng cho bước hiển thị
+    "Đang kiểm tra khuôn mặt..." ở Kiosk.
+
+    KHÔNG ghi nhận chấm công và KHÔNG lưu ảnh. Chỉ trả trạng thái đơn giản.
+    Không bypass khi LIVENESS_REQUIRE_ON_ATTENDANCE=true.
+    """
+    worker_code = (data.worker_code or "").strip().upper()
+    if not worker_code:
+        raise HTTPException(status_code=400, detail="Vui lòng cung cấp mã công nhân.")
+
+    worker = worker_repository.get_by_worker_code(db, worker_code)
+    if not worker:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Mã công nhân '{worker_code}' không tồn tại trong hệ thống.",
+        )
+
+    img_str = data.image_base64 or ""
+    raw_b64 = img_str.split(",", 1)[1] if "," in img_str else img_str
+    try:
+        image_bytes = base64.b64decode(raw_b64)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Dữ liệu ảnh base64 không hợp lệ.")
+    if len(image_bytes) < 32:
+        raise HTTPException(status_code=400, detail="Dữ liệu ảnh quá nhỏ hoặc trống.")
+
+    face_check = _verify_face(image_bytes, worker)
+    liveness_ok = face_check["face_status"] in (FACE_STATUS_LIVE, FACE_STATUS_NOT_INTEGRATED)
+
+    return {
+        "success": True,
+        "worker_code": worker_code,
+        "worker_name": worker.full_name,
+        "liveness_status": face_check["liveness_status"],
+        "liveness_message": face_check["liveness_message"],
+        "liveness_required": bool(face_check["liveness_required"]),
+        "identity_status": face_check["identity_status"],
+        "passed": bool(liveness_ok and not face_check["blocks"]),
+        "can_attend": not face_check["blocks"],
+        "message": (
+            "Khuôn mặt hợp lệ." if (liveness_ok and not face_check["blocks"])
+            else (face_check["block_message"] or face_check["liveness_message"] or "Không thể xác minh khuôn mặt.")
+        ),
+    }
 
 
 # ──────────────────────────────────────────────────────────────

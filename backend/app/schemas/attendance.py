@@ -37,6 +37,19 @@ class AttendanceCaptureResponse(BaseModel):
     ppe_confidence: Optional[float] = None
     cooldown_active: bool = False
     reasons: Optional[List[str]] = Field(default_factory=list)
+    # ── Liveness (Face Anti-Spoofing) — tuỳ chọn, giữ tương thích API cũ ──
+    liveness_status: Optional[str] = Field(
+        default=None,
+        description="LIVE | SPOOF | UNCERTAIN | ERROR | UNAVAILABLE | DISABLED | SKIPPED | NOT_REQUIRED",
+    )
+    liveness_score: Optional[float] = None
+    liveness_message: Optional[str] = None
+    liveness_required: bool = False
+    # ── Nhận diện danh tính (ArcFace) khi đã có embedding đăng ký ──
+    identity_status: Optional[str] = Field(
+        default=None,
+        description="VERIFIED | MISMATCH | NOT_REGISTERED | SKIPPED | UNAVAILABLE",
+    )
 
 
 class AttendanceCheckResponse(BaseModel):

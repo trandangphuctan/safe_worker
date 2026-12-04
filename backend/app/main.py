@@ -14,6 +14,7 @@ from backend.app.routers.work_areas import router as work_areas_router
 from backend.app.routers.settings import router as settings_router
 from backend.app.routers.audit_logs import router as audit_logs_router
 from backend.app.routers.ppe import router as ppe_router
+from backend.app.routers.liveness import router as liveness_router
 from backend.app.routers.face_scan import meta_router as face_scan_meta_router
 from backend.app.routers.face_scan import router as face_scan_router
 from backend.app.services.auth_service import auth_service
@@ -82,6 +83,22 @@ app.include_router(work_areas_router, prefix=settings.API_PREFIX)
 app.include_router(settings_router, prefix=settings.API_PREFIX)
 app.include_router(audit_logs_router, prefix=settings.API_PREFIX)
 app.include_router(ppe_router, prefix=settings.API_PREFIX)
+app.include_router(liveness_router, prefix=settings.API_PREFIX)
+
+
+# ── Static files: phục vụ ảnh hồ sơ công nhân cho Kiosk ──
+# /static/workers/... → storage/workers/... (chỉ đọc, chỉ thư mục workers)
+from fastapi.staticfiles import StaticFiles  # noqa: E402
+import os  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+_WORKERS_IMG_DIR = Path("storage") / "workers"
+_WORKERS_IMG_DIR.mkdir(parents=True, exist_ok=True)
+app.mount(
+    "/static/workers",
+    StaticFiles(directory=str(_WORKERS_IMG_DIR)),
+    name="workers_images",
+)
 
 
 @app.get("/health", tags=["System"])

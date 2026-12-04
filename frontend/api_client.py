@@ -353,6 +353,20 @@ def capture_attendance(
     )
 
 
+def verify_face_before_capture(
+    worker_code: str,
+    image_base64: str,
+) -> Tuple[bool, Optional[Dict[str, Any]], str]:
+    """Kiểm tra Liveness trước khi gửi chấm công (giao diện Kiosk)."""
+    return _request_json(
+        "POST",
+        "/attendance/capture/face-verify",
+        json={"worker_code": worker_code, "action_type": "CHECK_IN", "image_base64": image_base64},
+        timeout=15,
+        success_msg="Khuôn mặt hợp lệ",
+    )
+
+
 def get_today_attendance(token: str, department: Optional[str] = None, skip: int = 0, limit: int = 200) -> Tuple[bool, Optional[Dict[str, Any]], str]:
     params: Dict[str, Any] = {"skip": skip, "limit": limit}
     if department:

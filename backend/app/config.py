@@ -49,6 +49,27 @@ class Settings(BaseSettings):
     ARCFACE_EMBEDDING_DIM: int = 512
     FACE_MESH_MODEL_VERSION: str = "mediapipe-face-landmarker-478/v1"
 
+    # ── Face Detection (YuNet) ─────────────────────────────────────────
+    FACE_DETECTOR_MODEL_PATH: str = "models/facefactory/face_detection_yunet_2023mar.onnx"
+    FACE_DETECTOR_SCORE_THRESHOLD: float = 0.6
+
+    # ── Liveness / Anti-spoofing (MiniFASNetV2) ────────────────────────
+    # Bật/tắt module liveness. Tắt -> trạng thái DISABLED, kiosk chạy như trước.
+    LIVENESS_ENABLED: bool = False
+    LIVENESS_MODEL_PATH: str = "models/minifasnet/MiniFASNetV2.onnx"
+    LIVENESS_MODEL_TYPE: str = "minifasnet_v2"
+    # Ngưỡng xác suất của lớp "real". PHẢI hiệu chỉnh bằng dữ liệu kiểm thử thực tế.
+    LIVENESS_THRESHOLD: float = 0.5
+    # Bắt buộc kiểm tra liveness khi chấm công (CHECK IN & CHECK OUT).
+    # Mặc định false để không phá vỡ API/luồng hiện có; bật sau khi đã hiệu chỉnh.
+    LIVENESS_REQUIRE_ON_ATTENDANCE: bool = False
+    LIVENESS_CROP_SCALE: float = 2.7
+    LIVENESS_INPUT_SIZE: int = 80
+    # Chỉ đặt khi đã xác minh thứ tự lớp của đúng file ONNX đang dùng.
+    # Ví dụ: "fake,real,fake" + LIVENESS_EXPECTED_OUTPUT_SHAPE=1x3
+    LIVENESS_LABEL_ORDER: str = ""
+    LIVENESS_EXPECTED_OUTPUT_SHAPE: str = ""
+
     # Security settings
     JWT_SECRET: str = "safe_worker_super_secret_jwt_key_2026"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 1440  # 24 hours

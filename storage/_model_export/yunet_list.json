@@ -1,0 +1,178 @@
+[
+  {
+    "name": "CMakeLists.txt",
+    "path": "models/face_detection_yunet/CMakeLists.txt",
+    "sha": "68ebadcd144ac79e59637fb0610da003ab3c774e",
+    "size": 365,
+    "url": "https://api.github.com/repos/opencv/opencv_zoo/contents/models/face_detection_yunet/CMakeLists.txt?ref=main",
+    "html_url": "https://github.com/opencv/opencv_zoo/blob/main/models/face_detection_yunet/CMakeLists.txt",
+    "git_url": "https://api.github.com/repos/opencv/opencv_zoo/git/blobs/68ebadcd144ac79e59637fb0610da003ab3c774e",
+    "download_url": "https://raw.githubusercontent.com/opencv/opencv_zoo/main/models/face_detection_yunet/CMakeLists.txt",
+    "type": "file",
+    "_links": {
+      "self": "https://api.github.com/repos/opencv/opencv_zoo/contents/models/face_detection_yunet/CMakeLists.txt?ref=main",
+      "git": "https://api.github.com/repos/opencv/opencv_zoo/git/blobs/68ebadcd144ac79e59637fb0610da003ab3c774e",
+      "html": "https://github.com/opencv/opencv_zoo/blob/main/models/face_detection_yunet/CMakeLists.txt"
+    }
+  },
+  {
+    "name": "LICENSE",
+    "path": "models/face_detection_yunet/LICENSE",
+    "sha": "4cdf89a445b7e84d2352700309440f8428be5f71",
+    "size": 1085,
+    "url": "https://api.github.com/repos/opencv/opencv_zoo/contents/models/face_detection_yunet/LICENSE?ref=main",
+    "html_url": "https://github.com/opencv/opencv_zoo/blob/main/models/face_detection_yunet/LICENSE",
+    "git_url": "https://api.github.com/repos/opencv/opencv_zoo/git/blobs/4cdf89a445b7e84d2352700309440f8428be5f71",
+    "download_url": "https://raw.githubusercontent.com/opencv/opencv_zoo/main/models/face_detection_yunet/LICENSE",
+    "type": "file",
+    "_links": {
+      "self": "https://api.github.com/repos/opencv/opencv_zoo/contents/models/face_detection_yunet/LICENSE?ref=main",
+      "git": "https://api.github.com/repos/opencv/opencv_zoo/git/blobs/4cdf89a445b7e84d2352700309440f8428be5f71",
+      "html": "https://github.com/opencv/opencv_zoo/blob/main/models/face_detection_yunet/LICENSE"
+    }
+  },
+  {
+    "name": "README.md",
+    "path": "models/face_detection_yunet/README.md",
+    "sha": "32739bd42dd8467b606cfdd50b8e0232ece3b43c",
+    "size": 3221,
+    "url": "https://api.github.com/repos/opencv/opencv_zoo/contents/models/face_detection_yunet/README.md?ref=main",
+    "html_url": "https://github.com/opencv/opencv_zoo/blob/main/models/face_detection_yunet/README.md",
+    "git_url": "https://api.github.com/repos/opencv/opencv_zoo/git/blobs/32739bd42dd8467b606cfdd50b8e0232ece3b43c",
+    "download_url": "https://raw.githubusercontent.com/opencv/opencv_zoo/main/models/face_detection_yunet/README.md",
+    "type": "file",
+    "_links": {
+      "self": "https://api.github.com/repos/opencv/opencv_zoo/contents/models/face_detection_yunet/README.md?ref=main",
+      "git": "https://api.github.com/repos/opencv/opencv_zoo/git/blobs/32739bd42dd8467b606cfdd50b8e0232ece3b43c",
+      "html": "https://github.com/opencv/opencv_zoo/blob/main/models/face_detection_yunet/README.md"
+    }
+  },
+  {
+    "name": "demo.cpp",
+    "path": "models/face_detection_yunet/demo.cpp",
+    "sha": "670dcf0a305ba9396462ca0b7c2b58234f60f64b",
+    "size": 7855,
+    "url": "https://api.github.com/repos/opencv/opencv_zoo/contents/models/face_detection_yunet/demo.cpp?ref=main",
+    "html_url": "https://github.com/opencv/opencv_zoo/blob/main/models/face_detection_yunet/demo.cpp",
+    "git_url": "https://api.github.com/repos/opencv/opencv_zoo/git/blobs/670dcf0a305ba9396462ca0b7c2b58234f60f64b",
+    "download_url": "https://raw.githubusercontent.com/opencv/opencv_zoo/main/models/face_detection_yunet/demo.cpp",
+    "type": "file",
+    "_links": {
+      "self": "https://api.github.com/repos/opencv/opencv_zoo/contents/models/face_detection_yunet/demo.cpp?ref=main",
+      "git": "https://api.github.com/repos/opencv/opencv_zoo/git/blobs/670dcf0a305ba9396462ca0b7c2b58234f60f64b",
+      "html": "https://github.com/opencv/opencv_zoo/blob/main/models/face_detection_yunet/demo.cpp"
+    }
+  },
+  {
+    "name": "demo.py",
+    "path": "models/face_detection_yunet/demo.py",
+    "sha": "243dd29923f3ce60d3f495146d83a7763272e062",
+    "size": 6212,
+    "url": "https://api.github.com/repos/opencv/opencv_zoo/contents/models/face_detection_yunet/demo.py?ref=main",
+    "html_url": "https://github.com/opencv/opencv_zoo/blob/main/models/face_detection_yunet/demo.py",
+    "git_url": "https://api.github.com/repos/opencv/opencv_zoo/git/blobs/243dd29923f3ce60d3f495146d83a7763272e062",
+    "download_url": "https://raw.githubusercontent.com/opencv/opencv_zoo/main/models/face_detection_yunet/demo.py",
+    "type": "file",
+    "_links": {
+      "self": "https://api.github.com/repos/opencv/opencv_zoo/contents/models/face_detection_yunet/demo.py?ref=main",
+      "git": "https://api.github.com/repos/opencv/opencv_zoo/git/blobs/243dd29923f3ce60d3f495146d83a7763272e062",
+      "html": "https://github.com/opencv/opencv_zoo/blob/main/models/face_detection_yunet/demo.py"
+    }
+  },
+  {
+    "name": "example_outputs",
+    "path": "models/face_detection_yunet/example_outputs",
+    "sha": "100a710a6dcd8352069f5a371731d0770db54fb4",
+    "size": 0,
+    "url": "https://api.github.com/repos/opencv/opencv_zoo/contents/models/face_detection_yunet/example_outputs?ref=main",
+    "html_url": "https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet/example_outputs",
+    "git_url": "https://api.github.com/repos/opencv/opencv_zoo/git/trees/100a710a6dcd8352069f5a371731d0770db54fb4",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/opencv/opencv_zoo/contents/models/face_detection_yunet/example_outputs?ref=main",
+      "git": "https://api.github.com/repos/opencv/opencv_zoo/git/trees/100a710a6dcd8352069f5a371731d0770db54fb4",
+      "html": "https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet/example_outputs"
+    }
+  },
+  {
+    "name": "face_detection_yunet_2023mar.onnx",
+    "path": "models/face_detection_yunet/face_detection_yunet_2023mar.onnx",
+    "sha": "2d8804a5986e229f1fde3a1994feacc66c91b58b",
+    "size": 131,
+    "url": "https://api.github.com/repos/opencv/opencv_zoo/contents/models/face_detection_yunet/face_detection_yunet_2023mar.onnx?ref=main",
+    "html_url": "https://github.com/opencv/opencv_zoo/blob/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx",
+    "git_url": "https://api.github.com/repos/opencv/opencv_zoo/git/blobs/2d8804a5986e229f1fde3a1994feacc66c91b58b",
+    "download_url": "https://raw.githubusercontent.com/opencv/opencv_zoo/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx",
+    "type": "file",
+    "_links": {
+      "self": "https://api.github.com/repos/opencv/opencv_zoo/contents/models/face_detection_yunet/face_detection_yunet_2023mar.onnx?ref=main",
+      "git": "https://api.github.com/repos/opencv/opencv_zoo/git/blobs/2d8804a5986e229f1fde3a1994feacc66c91b58b",
+      "html": "https://github.com/opencv/opencv_zoo/blob/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx"
+    }
+  },
+  {
+    "name": "face_detection_yunet_2023mar_int8.onnx",
+    "path": "models/face_detection_yunet/face_detection_yunet_2023mar_int8.onnx",
+    "sha": "c10540eb188f0477d1ce7527b3f5493cf2d1ccd0",
+    "size": 131,
+    "url": "https://api.github.com/repos/opencv/opencv_zoo/contents/models/face_detection_yunet/face_detection_yunet_2023mar_int8.onnx?ref=main",
+    "html_url": "https://github.com/opencv/opencv_zoo/blob/main/models/face_detection_yunet/face_detection_yunet_2023mar_int8.onnx",
+    "git_url": "https://api.github.com/repos/opencv/opencv_zoo/git/blobs/c10540eb188f0477d1ce7527b3f5493cf2d1ccd0",
+    "download_url": "https://raw.githubusercontent.com/opencv/opencv_zoo/main/models/face_detection_yunet/face_detection_yunet_2023mar_int8.onnx",
+    "type": "file",
+    "_links": {
+      "self": "https://api.github.com/repos/opencv/opencv_zoo/contents/models/face_detection_yunet/face_detection_yunet_2023mar_int8.onnx?ref=main",
+      "git": "https://api.github.com/repos/opencv/opencv_zoo/git/blobs/c10540eb188f0477d1ce7527b3f5493cf2d1ccd0",
+      "html": "https://github.com/opencv/opencv_zoo/blob/main/models/face_detection_yunet/face_detection_yunet_2023mar_int8.onnx"
+    }
+  },
+  {
+    "name": "face_detection_yunet_2023mar_int8bq.onnx",
+    "path": "models/face_detection_yunet/face_detection_yunet_2023mar_int8bq.onnx",
+    "sha": "5778d83e293e85d31c77cc0b7db7413fad9d8d47",
+    "size": 131,
+    "url": "https://api.github.com/repos/opencv/opencv_zoo/contents/models/face_detection_yunet/face_detection_yunet_2023mar_int8bq.onnx?ref=main",
+    "html_url": "https://github.com/opencv/opencv_zoo/blob/main/models/face_detection_yunet/face_detection_yunet_2023mar_int8bq.onnx",
+    "git_url": "https://api.github.com/repos/opencv/opencv_zoo/git/blobs/5778d83e293e85d31c77cc0b7db7413fad9d8d47",
+    "download_url": "https://raw.githubusercontent.com/opencv/opencv_zoo/main/models/face_detection_yunet/face_detection_yunet_2023mar_int8bq.onnx",
+    "type": "file",
+    "_links": {
+      "self": "https://api.github.com/repos/opencv/opencv_zoo/contents/models/face_detection_yunet/face_detection_yunet_2023mar_int8bq.onnx?ref=main",
+      "git": "https://api.github.com/repos/opencv/opencv_zoo/git/blobs/5778d83e293e85d31c77cc0b7db7413fad9d8d47",
+      "html": "https://github.com/opencv/opencv_zoo/blob/main/models/face_detection_yunet/face_detection_yunet_2023mar_int8bq.onnx"
+    }
+  },
+  {
+    "name": "face_detection_yunet_2026may.onnx",
+    "path": "models/face_detection_yunet/face_detection_yunet_2026may.onnx",
+    "sha": "a9f99d9750ffadac632540d0360bd5a1e1873e36",
+    "size": 131,
+    "url": "https://api.github.com/repos/opencv/opencv_zoo/contents/models/face_detection_yunet/face_detection_yunet_2026may.onnx?ref=main",
+    "html_url": "https://github.com/opencv/opencv_zoo/blob/main/models/face_detection_yunet/face_detection_yunet_2026may.onnx",
+    "git_url": "https://api.github.com/repos/opencv/opencv_zoo/git/blobs/a9f99d9750ffadac632540d0360bd5a1e1873e36",
+    "download_url": "https://raw.githubusercontent.com/opencv/opencv_zoo/main/models/face_detection_yunet/face_detection_yunet_2026may.onnx",
+    "type": "file",
+    "_links": {
+      "self": "https://api.github.com/repos/opencv/opencv_zoo/contents/models/face_detection_yunet/face_detection_yunet_2026may.onnx?ref=main",
+      "git": "https://api.github.com/repos/opencv/opencv_zoo/git/blobs/a9f99d9750ffadac632540d0360bd5a1e1873e36",
+      "html": "https://github.com/opencv/opencv_zoo/blob/main/models/face_detection_yunet/face_detection_yunet_2026may.onnx"
+    }
+  },
+  {
+    "name": "yunet.py",
+    "path": "models/face_detection_yunet/yunet.py",
+    "sha": "710d24b88921e79045b3a611eda9a542898aedf0",
+    "size": 1948,
+    "url": "https://api.github.com/repos/opencv/opencv_zoo/contents/models/face_detection_yunet/yunet.py?ref=main",
+    "html_url": "https://github.com/opencv/opencv_zoo/blob/main/models/face_detection_yunet/yunet.py",
+    "git_url": "https://api.github.com/repos/opencv/opencv_zoo/git/blobs/710d24b88921e79045b3a611eda9a542898aedf0",
+    "download_url": "https://raw.githubusercontent.com/opencv/opencv_zoo/main/models/face_detection_yunet/yunet.py",
+    "type": "file",
+    "_links": {
+      "self": "https://api.github.com/repos/opencv/opencv_zoo/contents/models/face_detection_yunet/yunet.py?ref=main",
+      "git": "https://api.github.com/repos/opencv/opencv_zoo/git/blobs/710d24b88921e79045b3a611eda9a542898aedf0",
+      "html": "https://github.com/opencv/opencv_zoo/blob/main/models/face_detection_yunet/yunet.py"
+    }
+  }
+]

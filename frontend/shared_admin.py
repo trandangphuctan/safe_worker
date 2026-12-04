@@ -1142,8 +1142,12 @@ def _render_wizard_step1(token: str, hr_scope: Optional[str]) -> None:
             w_code = st.text_input("Mã công nhân *", placeholder="VD: CN002")
             w_name = st.text_input("Họ và tên *", placeholder="Nguyễn Văn B")
             w_dob = st.date_input(
-                "Ngày sinh", value=None, min_value=date(1950, 1, 1), max_value=date.today(),
+                "Ngày sinh *",
+                value=None,
+                min_value=date(1950, 1, 1),
+                max_value=date(date.today().year - 18, date.today().month, date.today().day),
                 format="DD/MM/YYYY",
+                help="Công nhân phải đủ 18 tuổi",
             )
             w_gender = st.selectbox("Giới tính", ["", "Nam", "Nữ", "Khác"])
         with f_c2:
@@ -1169,6 +1173,15 @@ def _render_wizard_step1(token: str, hr_scope: Optional[str]) -> None:
         errors.append("Mã công nhân là bắt buộc.")
     if not (w_name or "").strip():
         errors.append("Họ và tên là bắt buộc.")
+    if not w_dob:
+        errors.append("Ngày sinh là bắt buộc.")
+    else:
+        from datetime import date as _d
+        _today = _d.today()
+        _birthday_this_year = w_dob.replace(year=_today.year)
+        _age = _today.year - w_dob.year - (1 if _birthday_this_year > _today else 0)
+        if _age < 18:
+            errors.append(f"Công nhân phải đủ 18 tuổi mới được đăng ký (hiện {_age} tuổi).")
     if w_phone and not validate_phone(w_phone):
         errors.append("Số điện thoại không đúng định dạng (VD: 0901234567).")
 
